@@ -1,0 +1,11 @@
+{
+  "id": "block-workbench",
+  "name": "Block Workbench",
+  "version": "0.5.0",
+  "minAppVersion": "1.4.10",
+  "description": "A customizable workbench with draggable blocks, grid layout, and rich built-in views. Create pages, arrange blocks, and customize your Obsidian experience.",
+  "author": "cloudpmy",
+  "authorUrl": "",
+  "fundingUrl": "",
+  "isDesktopOnly": false
+}

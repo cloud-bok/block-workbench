@@ -1,0 +1,4219 @@
+.workspace-leaf-content .view-content {
+	padding: 0;
+}
+
+/* ==================== Workbench Overlay (inside MarkdownView) ==================== */
+.workbench-overlay {
+	position: absolute;
+	inset: 0;
+	z-index: 100;
+	background: var(--workbench-surface-bg, var(--background-primary));
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+/* overlay 的定位基准必须落在 .view-content 上，而不是 .workspace-leaf-content。
+   后者在 Obsidian 里是 position: relative，且它的 .view-header 只有 z-index: 1；
+   .view-content 默认 static，于是 inset: 0 的 overlay（z-index: 100）会连表头一起盖住，
+   看板模式下就完全看不到 Obsidian 自带的返回/前进/面包屑/更多那一行。
+   用 :has 只在真挂着 overlay 的 leaf 上开定位，不影响其它视图与插件。 */
+.workspace-leaf-content:has(> .view-content > .workbench-overlay) > .view-content {
+	position: relative;
+}
+
+.workbench-view {
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	padding: 0;
+}
+
+/* 当前标签页是看板时隐藏 Obsidian 底部状态栏；切回普通笔记后自动恢复。
+   不能用「DOM 里有 .workbench-view」判断：非活动标签的 leaf 仍留在 tab container 中，
+   切去普通笔记后旧看板依旧命中，状态栏就再也回不来。
+   改看主区域当前 active 的 tab header：专用视图用 data-type，覆盖层由插件加 marker。 */
+body:has(
+	.workspace-split.mod-root
+	.workspace-tab-header.is-active:is([data-type="workbench-view"], .workbench-overlay-tab)
+) .status-bar {
+	display: none;
+}
+
+/* 状态栏隐藏后，主题片段为状态栏预留的底部内边距会留下一条空带，一并收掉；
+   非 Workbench 页面仍保留该内边距，状态栏照常显示。 */
+body:has(
+	.workspace-split.mod-root
+	.workspace-tab-header.is-active:is([data-type="workbench-view"], .workbench-overlay-tab)
+) :is(
+	.workspace-ribbon,
+	.workspace-split.mod-left-split,
+	.workspace-split.mod-vertical.mod-root,
+	.workspace-split.mod-right-split
+) {
+	padding-bottom: 0 !important;
+}
+
+/* 专用视图（非 overlay）的页面底色；overlay 的底色由 .workbench-overlay 负责。
+   默认不设 token → transparent，与今天一致。 */
+.workbench-view:not(.workbench-overlay) {
+	background: var(--workbench-surface-bg, transparent);
+	/* 页面背景层铺满整个视图（含导航），专用视图要在根上做定位基准；
+	   overlay 本身已经是 absolute，不能覆盖它的定位。 */
+	position: relative;
+}
+
+/* ==================== 主题强制（设置 → 主题） ====================
+   Obsidian 的语义变量都定义在 body 上，且值形如 var(--color-base-00) / rgba(var(--mono-rgb-100), …)，
+   在 body 上就已解析完成；子元素继承到的是「已解析值」。所以只给 workbench 根加调色板类名不够，
+   必须在同一元素上重新声明这批变量，子树内的 var() 才会按本地的 --color-base-* / --mono-rgb-* 重新求值。
+   类名由 WorkbenchRenderer._doRender 按 settings.theme 添加；follow 时不加，交给 Obsidian 的 body 类。
+   下面的取值与 Obsidian 自带 body 规则逐字一致，避免自定义主题被硬编码色值覆盖。 */
+.workbench-view.theme-dark,
+.workbench-view.theme-light {
+	--background-primary: var(--color-base-00);
+	--background-primary-alt: var(--color-base-10);
+	--background-secondary: var(--color-base-20);
+	--background-modifier-border: var(--color-base-30);
+	--background-modifier-border-hover: var(--color-base-35);
+	--background-modifier-border-focus: var(--color-base-40);
+	--background-modifier-hover: rgba(var(--mono-rgb-100), 0.067);
+	--background-modifier-form-field: var(--color-base-00);
+	--text-normal: var(--color-base-100);
+	--text-muted: var(--color-base-70);
+	--text-faint: var(--color-base-50);
+	--text-accent: var(--color-accent);
+	--text-accent-hover: var(--color-accent-2);
+	--text-error: var(--color-red);
+	--text-success: var(--color-green);
+	--text-warning: var(--color-orange);
+	--text-selection: hsla(var(--color-accent-hsl), 0.2);
+	--interactive-normal: var(--color-base-00);
+	--interactive-hover: var(--color-base-10);
+	--interactive-accent: var(--color-accent-1);
+	--interactive-accent-hover: var(--color-accent-2);
+}
+
+/* ==================== 强调色优先级 ====================
+   看板外观里的强调色优先于 Obsidian 主题自带的链接/标签色。外观选择「跟随 Obsidian」
+   时写的是外观设置里的原始 accent 通道，不直接引用可能被主题改写的 --interactive-accent。
+   在根上重映射这组语义变量，正文链接、标签和 JS 组件会一起取到同一个主色。 */
+.workbench-view,
+.workbench-view.theme-dark,
+.workbench-view.theme-light {
+	--workbench-appearance-accent: hsl(var(--accent-h, 258), var(--accent-s, 88%), var(--accent-l, 66%));
+	--workbench-effective-accent: var(--workbench-accent, var(--workbench-appearance-accent));
+	--workbench-effective-accent-hover: color-mix(in srgb, var(--workbench-effective-accent) 84%, white);
+	--workbench-effective-accent-soft: color-mix(in srgb, var(--workbench-effective-accent) 14%, transparent);
+	--color-accent: var(--workbench-effective-accent);
+	--color-accent-1: var(--workbench-effective-accent);
+	--color-accent-2: var(--workbench-effective-accent-hover);
+	--interactive-accent: var(--workbench-effective-accent);
+	--interactive-accent-hover: var(--workbench-effective-accent-hover);
+	--text-accent: var(--workbench-effective-accent);
+	--text-accent-hover: var(--workbench-effective-accent-hover);
+	--link-color: var(--workbench-effective-accent);
+	--link-color-hover: var(--workbench-effective-accent-hover);
+	--link-external-color: var(--workbench-effective-accent);
+	--link-external-color-hover: var(--workbench-effective-accent-hover);
+	--tag-color: var(--workbench-effective-accent);
+	--tag-color-hover: var(--workbench-effective-accent-hover);
+	--tag-background: var(--workbench-accent-soft, var(--workbench-effective-accent-soft));
+	--tag-background-hover: color-mix(in srgb, var(--workbench-effective-accent) 24%, transparent);
+	--text-selection: color-mix(in srgb, var(--workbench-effective-accent) 24%, transparent);
+}
+
+/* ==================== 字体轴（界面 / 正文） ====================
+   两条轴各自是一段 CSS font-family 栈。渲染层只在非空时把
+   --workbench-font-ui / --workbench-font-body 写成 workbench 根上的内联变量，
+   并同时加上 has-font-ui / has-font-body 状态类；下面的规则全部以这个类为前提。
+   为什么不写 `font-family: var(--workbench-font-ui, var(--font-interface))`：
+   那会让「跟随 Obsidian」也声明一次字体，把今天本来靠继承的 chrome 钉死在
+   --font-interface 上——主题或用户片段改变继承链时，默认外观就不再逐像素一致。
+   空 = 跟随 Obsidian：没有 token、没有类、没有 font-family 声明，元素继续走原有继承。
+   字体栈里允许 var(--font-interface) 这类引用，Obsidian 的字体选择器也是这么表达的。
+   代码块（code / pre / .cm-*）刻意不在这里覆盖：它们自带 font-family: var(--font-monospace)。 */
+.workbench-view.has-font-ui .workbench-nav,
+.workbench-view.has-font-ui .workbench-nav-tabs,
+.workbench-view.has-font-ui .workbench-nav-tab,
+.workbench-view.has-font-ui .workbench-nav-add,
+.workbench-view.has-font-ui .workbench-empty,
+.workbench-view.has-font-ui .workbench-block-title,
+.workbench-view.has-font-ui .workbench-block-gear,
+.workbench-view.has-font-ui .workbench-block-copy,
+.workbench-view.has-font-ui .workbench-block-open,
+.workbench-view.has-font-ui .workbench-cascade-nav {
+	font-family: var(--workbench-font-ui);
+}
+
+/* 右键 / 更多菜单挂在 document.body 上，不在 .workbench-view 子树里，拿不到容器上的内联变量；
+   渲染层在创建菜单时把同一个 --workbench-font-ui 和 .workbench-menu-font-ui 补写到菜单元素上
+   （见 _registerMenu）。没有类 = 没有声明，菜单保持原来的继承。 */
+.workbench-context-menu.workbench-menu-font-ui {
+	font-family: var(--workbench-font-ui);
+}
+
+/* 正文：卡片里的 markdown（笔记块、嵌入笔记与级联内容面板）。
+   Obsidian 的 .markdown-rendered / .markdown-embed-content 自带 font-family: var(--font-text)，
+   必须一并覆盖，否则正文轴会被它们内部的选择器挡回去。
+   刻意不写在 .workbench-block-content 上：那里还装着日历/级联导航等界面元素，
+   它们属于 chrome，应该跟随界面字体（或 Obsidian 默认），不能被正文轴连带改掉。 */
+.workbench-view.has-font-body .workbench-block-content .workbench-note-block,
+.workbench-view.has-font-body .workbench-block-content .markdown-rendered,
+.workbench-view.has-font-body .workbench-block-content .markdown-preview-view,
+.workbench-view.has-font-body .workbench-block-content .markdown-embed-content,
+.workbench-view.has-font-body .workbench-block-content .workbench-cascade-content {
+	font-family: var(--workbench-font-body);
+}
+
+/* ==================== Navigation ==================== */
+.workbench-view .workbench-nav {
+	display: flex;
+	align-items: center;
+	position: relative;
+	z-index: 1;
+	padding: 8px 12px;
+	/* 导航底色轴优先；未设时沿用卡片底色（页签块样式），下划线样式在下面再覆盖成透明。
+	   第二条用 color-mix 套上不透明度轴；第一条是它不受支持时的等价兜底。 */
+	/* 用 background-color 而不是背景简写：简写会把纹理那一层 background-image 一起重置掉 */
+	background-color: var(--workbench-nav-bg, var(--workbench-panel-bg, var(--background-primary)));
+	background-color: color-mix(in srgb, var(--workbench-nav-bg, var(--workbench-panel-bg, var(--background-primary))) var(--workbench-nav-fill, 100%), transparent);
+	/* 导航纹理轴：图案由 [data-nav-texture] 提供的变量决定，none 时不额外绘制。 */
+	background-image: var(--workbench-nav-texture-image, none);
+	background-size: var(--workbench-nav-texture-size, auto);
+	background-repeat: repeat;
+	border-bottom: 1px solid var(--workbench-border, var(--background-modifier-border));
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+/* 导航条模糊：外观轴 navBlur > 0 才有 .has-nav-blur 这个类（渲染层与 token 同源），
+   默认没有类 = 这条规则不成立 = 外观与今天逐一致。
+   只有底色不透明度低于 100%、背后有内容（页面纹理/背景图/卡片）时才看得出效果。 */
+.workbench-view.has-nav-blur .workbench-nav {
+	backdrop-filter: blur(var(--workbench-nav-blur, 8px));
+}
+
+.workbench-view .workbench-nav-tabs {
+	display: flex;
+	gap: 4px;
+	flex: 1;
+	overflow-x: auto;
+}
+
+.workbench-view .workbench-nav-tab {
+	padding: 4px 12px;
+	cursor: pointer;
+	border-radius: 4px;
+	font-size: 14px;
+	white-space: nowrap;
+	user-select: none;
+}
+
+/* 「页签块」是独立的小块，不跟随导航栏高度拉伸。
+   文字用 flex 居中，避免固定高度下只靠 padding 导致视觉重心偏上。
+   下划线样式会在下方覆盖为通栏样式。 */
+.workbench-view:not(.has-nav-underline):not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 28px;
+	padding: 0 14px;
+	line-height: 1;
+}
+
+.workbench-view .workbench-nav-tab:hover {
+	background: var(--workbench-panel-alt-bg, var(--background-secondary));
+}
+
+.workbench-view .workbench-nav-tab.active {
+	background: var(--workbench-accent, var(--interactive-accent));
+	color: var(--workbench-accent-contrast, var(--text-on-accent));
+	font-weight: bold;
+}
+
+.workbench-view .workbench-nav-tab.dragging {
+	opacity: 0.4;
+}
+
+/* 「已隐藏导航」打开时混在导航里的隐藏页 */
+.workbench-view .workbench-nav-tab.is-hidden-page {
+	opacity: 0.55;
+	font-style: italic;
+}
+
+.workbench-view .workbench-nav-tab.drag-over {
+	border-bottom: 2px solid var(--workbench-accent, var(--interactive-accent));
+}
+
+.workbench-view .workbench-nav-add {
+	cursor: pointer;
+	padding: 4px 8px;
+	border-radius: 4px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.workbench-view .workbench-nav-add:hover {
+	background: var(--workbench-panel-alt-bg, var(--background-secondary));
+}
+
+.workbench-view:not(.has-nav-underline):not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-add {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+}
+
+/* ==================== Sidebar Navigation (Left / Right) ==================== */
+.workbench-view.workbench-nav-left {
+	flex-direction: row;
+	--workbench-side-nav-w: 200px;
+}
+
+.workbench-view.workbench-nav-right {
+	flex-direction: row-reverse;
+	--workbench-side-nav-w: 200px;
+}
+
+.workbench-view.workbench-nav-left .workbench-nav,
+.workbench-view.workbench-nav-right .workbench-nav {
+	width: var(--workbench-side-nav-w, 200px);
+	flex-direction: column;
+	padding: 8px 0;
+	overflow-y: auto;
+	flex-shrink: 0;
+}
+
+.workbench-view.workbench-nav-left .workbench-nav {
+	border-bottom: none;
+	border-right: 1px solid var(--workbench-border, var(--background-modifier-border));
+}
+
+.workbench-view.workbench-nav-right .workbench-nav {
+	border-bottom: none;
+	border-left: 1px solid var(--workbench-border, var(--background-modifier-border));
+}
+
+.workbench-view.workbench-nav-left .workbench-nav-tabs,
+.workbench-view.workbench-nav-right .workbench-nav-tabs {
+	flex-direction: column;
+	overflow-y: auto;
+	overflow-x: hidden;
+}
+
+.workbench-view.workbench-nav-left .workbench-nav-tab,
+.workbench-view.workbench-nav-right .workbench-nav-tab {
+	width: 100%;
+	text-align: left;
+	padding: 6px 16px;
+	border-radius: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.workbench-view.workbench-nav-left .workbench-nav-tab:hover,
+.workbench-view.workbench-nav-right .workbench-nav-tab:hover {
+	background: var(--workbench-panel-alt-bg, var(--background-secondary));
+}
+
+.workbench-view.workbench-nav-left .workbench-nav-tab.active,
+.workbench-view.workbench-nav-right .workbench-nav-tab.active {
+	background: var(--workbench-accent, var(--interactive-accent));
+	color: var(--workbench-accent-contrast, var(--text-on-accent));
+	border-radius: 0;
+}
+
+.workbench-view.workbench-nav-left .workbench-nav-add,
+.workbench-view.workbench-nav-right .workbench-nav-add {
+	padding: 6px 16px;
+	justify-content: flex-start;
+}
+
+/* ==================== Bottom Navigation ==================== */
+.workbench-view.workbench-nav-bottom {
+	flex-direction: column-reverse;
+}
+
+.workbench-view.workbench-nav-bottom .workbench-nav {
+	border-bottom: none;
+	border-top: 1px solid var(--workbench-border, var(--background-modifier-border));
+}
+
+/* ==================== 顶部/底部导航：下划线样式（navStyle=underline） ====================
+   参考游戏官网的导航：导航条不再是独立色块（与页面同色，只留一条底边线），页签常态是弱化文字，
+   悬停提亮，选中态取消色块，改为底部 2px 强调色细线 + 微弱外发光。
+   只在开了这个轴、且导航在顶部/底部时成立；左右侧栏与「页签块」样式完全不受影响。
+   为什么整段用 :not(.workbench-nav-left):not(.workbench-nav-right) 而不是另写一份侧栏规则：
+   侧栏是竖排，下划线要变成右侧竖条才有意义，这一版不做，直接排除比改坏它更安全。 */
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav {
+	background-color: var(--workbench-nav-bg, transparent);
+	background-color: color-mix(in srgb, var(--workbench-nav-bg, transparent) var(--workbench-nav-fill, 100%), transparent);
+	padding: 0 12px;
+	/* 下划线样式里导航条只留一条很淡的边线：底边线如果和选中下划线同色同显，
+	   两者会连成一条，选中态就看不出来了 */
+	border-bottom-color: color-mix(in srgb, var(--workbench-border, var(--background-modifier-border)) 40%, transparent);
+}
+
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tabs {
+	gap: 2px;
+}
+
+/* 导航位置：页签在导航条里的水平对齐。
+   safe 关键字保证「页签多到溢出」时不会被居中/靠右裁掉左端、也不会出现无法滚动的死区。
+   左右侧栏是竖排，位置轴不管它。 */
+.workbench-view.has-nav-center:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tabs {
+	justify-content: safe center;
+}
+
+/* 有品牌/状态文字时改为三段布局，让居中页签相对整条导航居中，而不是在剩余空间里居中。 */
+.workbench-view.has-nav-chrome.has-nav-center:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.workbench-view.has-nav-chrome.has-nav-center:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-brand {
+	justify-self: start;
+}
+
+.workbench-view.has-nav-chrome.has-nav-center:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tabs {
+	width: auto;
+	justify-self: center;
+	justify-content: center;
+}
+
+.workbench-view.has-nav-chrome.has-nav-center:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-meta {
+	justify-self: end;
+}
+
+.workbench-view.has-nav-right:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tabs {
+	justify-content: safe flex-end;
+}
+
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab {
+	position: relative;
+	display: flex;
+	align-items: center;
+	height: 44px;
+	padding: 0 18px;
+	border-radius: 0;
+	background: transparent;
+	color: var(--workbench-text-muted, var(--text-muted));
+	letter-spacing: 0.02em;
+	transition: color 0.15s ease;
+}
+
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab:hover {
+	background: transparent;
+	color: var(--workbench-text, var(--text-normal));
+}
+
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab.active {
+	background: transparent;
+	color: var(--workbench-text, var(--text-normal));
+	font-weight: 600;
+}
+
+/* 选中页签的渐变底：底部是强调色 60%，往上淡到全透明（`to top` 的 0% 在底部）。
+   这样页签的底色和底部那条 2px 下划线是同一个色相，读起来像「一道光从下沿升起来」。
+   z-index: -1 让它落在文字之下、导航条之上（页签自身没有背景色，不会挡住它）。 */
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab.active::before {
+	content: '';
+	position: absolute;
+	/* 左右与底部那条 2px 线取同一个内缩量（::after 的 left/right: 6px），
+	   两者宽度严格对齐；inset-block 仍然铺满页签高度。 */
+	top: 0;
+	bottom: 0;
+	left: 6px;
+	right: 6px;
+	z-index: -1;
+	background: linear-gradient(
+		to top,
+		color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 40%, transparent) 0%,
+		transparent 100%
+	);
+}
+
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab.active::after {
+	content: '';
+	position: absolute;
+	left: 6px;
+	right: 6px;
+	bottom: 0;
+	height: 2px;
+	background: var(--workbench-accent, var(--interactive-accent));
+	box-shadow: 0 0 10px color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 55%, transparent);
+}
+
+/* 底部导航反过来：指示线落在导航条的上沿，不能贴在屏幕底边 */
+.workbench-view.workbench-nav-bottom.has-nav-underline .workbench-nav-tab.active::after {
+	top: 0;
+	bottom: auto;
+}
+
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-add {
+	height: 44px;
+	align-items: center;
+	color: var(--workbench-text-muted, var(--text-muted));
+}
+
+.workbench-view.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-add:hover {
+	background: transparent;
+	color: var(--workbench-text, var(--text-normal));
+}
+
+/* 导航条文字色：常态 72%（同一色相的弱化档），悬停与选中是全值。
+   选中态只在「下划线」样式里改字色；页签块样式的选中项是强调色块 + 对比色文字，不能被它覆盖。 */
+.workbench-view.has-nav-text .workbench-nav-tab {
+	color: color-mix(in srgb, var(--workbench-nav-text) 72%, transparent);
+}
+
+.workbench-view.has-nav-text .workbench-nav-tab:hover,
+.workbench-view.has-nav-text .workbench-nav-add,
+.workbench-view.has-nav-text.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab.active {
+	color: var(--workbench-nav-text);
+}
+
+/* 渐变底固定用强调色（用户明确要求「底部主题色 60% → 顶部透明」），
+   设了导航条文字色也只改文字，不改这块底。 */
+
+/* ==================== Nav Tab Page Menu (touch) ==================== */
+/* 页签尾部的「页面菜单」按钮：触屏没有右键，编辑模式下靠它打开改名/隐藏/删除/
+   导航设置/上移下移。桌面由下面这条 @media 隐藏，右键菜单与 HTML5 拖拽排序都不变；
+   桌面编辑模式的页签宽度也保持原样（右侧内距只在触屏加）。 */
+.workbench-view .workbench-nav-tab.has-page-menu {
+	position: relative;
+}
+
+.workbench-view .workbench-nav-tab-menu {
+	display: none;
+	position: absolute;
+	right: 2px;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 22px;
+	height: 22px;
+	align-items: center;
+	justify-content: center;
+	border-radius: 4px;
+	cursor: pointer;
+	/* 跟随 active 页签的前景色，选中态上也不糊 */
+	color: inherit;
+}
+
+.workbench-view .workbench-nav-tab-menu .svg-icon {
+	width: 15px;
+	height: 15px;
+}
+
+/* 只在没有 hover 的设备露出：桌面继续用右键。 */
+@media (hover: none) {
+	.workbench-view .workbench-nav-tab.has-page-menu {
+		padding-right: 28px;
+	}
+
+	.workbench-view .workbench-nav-tab.has-page-menu .workbench-nav-tab-menu {
+		display: flex;
+	}
+}
+
+/* ==================== Main Content ==================== */
+.workbench-view .workbench-main {
+	flex: 1;
+	overflow: auto;
+	/* 页面内边距轴；未设时 16px = 今天的外观 */
+	padding: var(--workbench-page-pad, 16px);
+	position: relative;
+	z-index: 1;
+	/* 页面底色；默认 transparent，与今天一致（overlay 的底色在 .workbench-overlay 上） */
+	background: var(--workbench-surface-bg, transparent);
+}
+
+.workbench-view .workbench-empty {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+	color: var(--text-muted);
+	font-size: 14px;
+}
+
+.workbench-view .workbench-grid {
+	display: grid;
+	gap: var(--workbench-grid-gap, 8px);
+	min-height: 100%;
+}
+
+/* 允许纵向滚动（导航设置里关掉「禁止滚动」）：轨道是固定 px，栅格按内容高度铺开，
+   高度由 renderer 写成 auto（inline），.workbench-main 的 overflow:auto 负责滚动。
+   align-content: start 让行贴顶排列，短内容时不再把固定轨道拉伸/居中。 */
+.workbench-view .workbench-grid.workbench-grid-scroll {
+	align-content: start;
+}
+
+/* ==================== 栅格辅助线（锁定关闭 / 编辑模式） ==================== */
+/* 覆盖层的轨道序列与页面栅格完全同构：单元格 1fr、间隔取同一个 --workbench-grid-gap。
+   因此虚线框与卡片所在格严格对齐，间隔本身也作为条带画出来。
+   颜色 = 主题强调色：格子 60% 透明虚线，间隔 12% 透明填充。 */
+.workbench-view .workbench-grid-guides {
+	--workbench-guide-line: color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 60%, transparent);
+	--workbench-guide-gap: color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 12%, transparent);
+	position: absolute;
+	inset: 0;
+	display: grid;
+	z-index: 0;
+	pointer-events: none;
+}
+
+.workbench-view .workbench-grid-guide-cell {
+	border: 1px dashed var(--workbench-guide-line);
+}
+
+.workbench-view .workbench-grid-guide-gap {
+	background: var(--workbench-guide-gap);
+}
+
+/* ==================== 页面背景（图片 / 视频） ==================== */
+/* 背景层挂在视图根上、铺满整个 workbench（导航区也在它上面）。
+   有页面背景时，导航底色仍以「导航底色 / 不透明度」为准：
+   没设置的轴分别回落到 panelBg / 60%，不会吞掉另一个已设置的轴。
+   旧规则直接写死 60%，会把用户设的 navBg / navFill 吞掉，页面纹理从导航条透出来。 */
+.workbench-view.has-page-bg .workbench-nav {
+	background-color: color-mix(
+		in srgb,
+		var(--workbench-nav-bg, var(--workbench-panel-bg, var(--background-primary)))
+		var(--workbench-nav-fill, 60%),
+		transparent
+	);
+}
+
+/* 页面有背景图时，导航模糊仍归 navBlur 轴管：0 = 关闭，>0 才加模糊。
+   不能在这里固定 blur(10px)，否则会盖掉用户在「导航栏模糊」里设的值。 */
+.workbench-view.has-page-bg.has-nav-blur .workbench-nav {
+	backdrop-filter: blur(var(--workbench-nav-blur, 10px));
+}
+
+.workbench-view.has-page-bg .workbench-main {
+	background: transparent;
+}
+
+/* 有背景时导航彻底不画底边：那条分隔线会把背景图横切一刀。
+   代价是有/无背景的页面之间导航高度差 1px，肉眼几乎看不出来。 */
+.workbench-view.has-page-bg .workbench-nav {
+	border-bottom: none;
+}
+
+/* 铺满整个 workbench、位于导航与内容之下；纯装饰，不吃指针事件 */
+.workbench-view .workbench-page-media {
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.workbench-view .workbench-page-media img,
+.workbench-view .workbench-page-media video {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	display: block;
+}
+
+/* 背景层是定位元素，会盖住普通流内容；空状态与卡片都要抬到它上面 */
+.workbench-view .workbench-grid > .workbench-empty {
+	position: relative;
+	z-index: 1;
+}
+
+/* ==================== Blocks ==================== */
+.workbench-view .workbench-block {
+	background: var(--workbench-panel-bg, var(--background-primary));
+	border: var(--workbench-border-width, 1px) solid var(--workbench-border, var(--background-modifier-border));
+	border-radius: var(--workbench-radius, 8px);
+	padding: var(--workbench-block-pad, 12px);
+	color: var(--workbench-text, inherit);
+	position: relative;
+	/* 上一行的 background 是 color-mix 不受支持时的兜底；
+	   卡片不透明度只让底色透，文字/内容不受影响，--workbench-block-fill 缺省 100% = 实心 */
+	background: color-mix(in srgb, var(--workbench-panel-bg, var(--background-primary)) var(--workbench-block-fill, 100%), transparent);
+	/* 页面背景层是定位元素，卡片要抬一层，否则会被背景盖住 */
+	z-index: 1;
+	transition: box-shadow 0.2s, border-color 0.2s;
+	overflow: hidden;
+	cursor: pointer;
+	user-select: text;
+}
+
+.workbench-view .workbench-block:hover {
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+/* 单卡背景隐藏：只去掉这张卡的底色，边框与标题栏不受影响 */
+.workbench-view .workbench-block.workbench-block-bg-hidden {
+	background: transparent;
+}
+
+/* 卡片磨砂：外观轴 blockBlur > 0 才有 .has-block-blur 这个类（渲染层与 token 同源），
+   默认没有类 = 这条规则不成立 = 外观与今天逐像素一致。
+   只给卡片本体加一次 backdrop-filter：标题栏 .workbench-block-header 是卡片子元素、
+   自带半透明底色，会自然透出同一份模糊结果，不需要第二个 filter（省一次 backdrop 采样）。
+   注意它只模糊卡片背后的东西：没有页面背景时背后是纯色，看不出效果；
+   底色不透明度（blockFill / blockTitleFill）为 100% 时模糊被完全盖住。 */
+.workbench-view.has-block-blur .workbench-block {
+	backdrop-filter: blur(var(--workbench-block-blur, 8px));
+}
+
+/* ==================== 卡片外观动效 / 四角折角 ==================== */
+/* 两条装饰轴都只在配置里给了值、渲染层写了 token 且加了门控类时才成立；
+   没有类 = 一定回到上面的默认阴影与无折角外观（今日逐像素一致）。
+   外观动效 = 静止态没有环，hover 时 1px 环亮起；经典环绕保留原来的双段绕边流光，
+   其余方案由 ::before 承担整卡效果。颜色一律用 --workbench-glow 原值。
+   环必须压在内容层之上：JS 组件标题条是不透明块，层级更低时会截断外框。 */
+.workbench-glow-ring {
+	display: none;
+	position: absolute;
+	inset: 0;
+	z-index: 3;
+	/* SVG 是替换元素：只写 inset: 0 时宽高仍取内在的 300×150，必须显式撑满 */
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.24s ease-out;
+}
+
+.workbench-view.has-glow .workbench-glow-ring {
+	display: block;
+}
+
+/* 几何写在 CSS 而不是 SVG 属性上：需要 calc() 把 1px 描边完整收在卡片内沿，
+   SVG 属性不接受 calc。描边本身不位移，只负责勾出卡片轮廓。 */
+.workbench-glow-ring rect {
+	x: 0.5px;
+	y: 0.5px;
+	width: calc(100% - 1px);
+	height: calc(100% - 1px);
+	rx: var(--workbench-radius, 8px);
+	fill: none;
+	stroke: var(--workbench-glow);
+	stroke-width: 1px;
+	stroke-linejoin: round;
+	stroke-dasharray: none;
+	stroke-dashoffset: 0;
+}
+
+/* 整卡效果层：放在卡片背景之上、正文之下，不遮文字也不吃指针。 */
+.workbench-view.has-glow .workbench-block::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.28s ease-out;
+	background-repeat: no-repeat;
+}
+
+.workbench-view.has-glow .workbench-block:hover::before {
+	opacity: 1;
+}
+
+.workbench-view.has-glow .workbench-block:hover .workbench-glow-ring {
+	opacity: 1;
+	/* 颜色不掺白也能「亮」：给同色描边补一圈很近的晕，亮度靠光晕叠出来 */
+	filter: drop-shadow(0 0 2px color-mix(in srgb, var(--workbench-glow) 85%, transparent));
+}
+
+/* ---------- 经典环绕：保留旧版的 16 段拖尾与两段对角流光 ---------- */
+.workbench-view[data-glow-motion='flow'] .workbench-glow-ring {
+	transform: scaleX(-1);
+}
+
+.workbench-view[data-glow-motion='flow'] .workbench-block:hover .workbench-glow-ring rect {
+	animation: workbench-glow-travel 6s linear infinite;
+}
+
+@keyframes workbench-glow-travel {
+	to {
+		stroke-dashoffset: 50;
+	}
+}
+
+/* 承托阴影之外再加一层很淡的整卡光晕：1px 环本身没有厚度，
+   只靠环的话远看像彩边；光晕负责让「这张卡在发光」这件事一眼可见。 */
+.workbench-view.has-glow .workbench-block:hover {
+	box-shadow:
+		0 10px 26px rgba(0, 0, 0, 0.45),
+		0 0 16px color-mix(in srgb, var(--workbench-glow) 30%, transparent);
+}
+
+/* ---------- 呼吸光晕：中心柔光与描边同步起伏，没有任何位移 ---------- */
+.workbench-view[data-glow-motion='breathe'] .workbench-block:hover .workbench-glow-ring {
+	animation: workbench-glow-breathe 4.4s ease-in-out infinite;
+}
+
+.workbench-view[data-glow-motion='breathe'] .workbench-block::before {
+	background-image: radial-gradient(
+		ellipse at 50% 54%,
+		color-mix(in srgb, var(--workbench-glow) 48%, transparent) 0%,
+		color-mix(in srgb, var(--workbench-glow) 18%, transparent) 38%,
+		transparent 74%
+	);
+}
+
+.workbench-view[data-glow-motion='breathe'] .workbench-block:hover::before {
+	animation: workbench-glow-halo-breathe 4.4s ease-in-out infinite;
+}
+
+@keyframes workbench-glow-breathe {
+	0%,
+	100% {
+		opacity: 0.48;
+		filter: drop-shadow(0 0 1px color-mix(in srgb, var(--workbench-glow) 45%, transparent));
+	}
+	50% {
+		opacity: 1;
+		filter: drop-shadow(0 0 3px color-mix(in srgb, var(--workbench-glow) 95%, transparent));
+	}
+}
+
+@keyframes workbench-glow-halo-breathe {
+	0%,
+	100% {
+		opacity: 0;
+		transform: scale(0.97);
+	}
+	50% {
+		opacity: 0.82;
+		transform: scale(1.025);
+	}
+}
+
+/* ---------- 极光渐变：整卡色带缓慢漂移，描边色相缓慢流转 ---------- */
+.workbench-view[data-glow-motion='aurora'] .workbench-block:hover .workbench-glow-ring {
+	animation: workbench-glow-aurora-ring 10s linear infinite;
+}
+
+.workbench-view[data-glow-motion='aurora'] .workbench-block::before {
+	background-image: linear-gradient(
+		120deg,
+		transparent 6%,
+		color-mix(in srgb, var(--workbench-glow) 30%, transparent) 28%,
+		color-mix(in srgb, var(--workbench-glow) 8%, transparent) 44%,
+		transparent 58%,
+		color-mix(in srgb, var(--workbench-glow) 24%, transparent) 78%,
+		transparent 94%
+	);
+	background-size: 220% 220%;
+	background-position: 0% 0%;
+}
+
+.workbench-view[data-glow-motion='aurora'] .workbench-block:hover::before {
+	animation: workbench-glow-aurora 11s ease-in-out infinite;
+}
+
+@keyframes workbench-glow-aurora-ring {
+	from {
+		filter: hue-rotate(0deg) drop-shadow(0 0 2px color-mix(in srgb, var(--workbench-glow) 85%, transparent));
+	}
+	to {
+		filter: hue-rotate(360deg) drop-shadow(0 0 2px color-mix(in srgb, var(--workbench-glow) 85%, transparent));
+	}
+}
+
+@keyframes workbench-glow-aurora {
+	0%,
+	100% {
+		background-position: 0% 0%;
+		opacity: 0.5;
+	}
+	50% {
+		background-position: 100% 100%;
+		opacity: 0.86;
+	}
+}
+
+/* ---------- 斜向扫光：一条宽高光斜穿整张卡片，停一拍再来 ---------- */
+.workbench-view[data-glow-motion='sheen'] .workbench-block::before {
+	background-size: 240% 100%;
+	background-image: linear-gradient(
+		112deg,
+		transparent 34%,
+		color-mix(in srgb, var(--workbench-glow) 34%, transparent) 44%,
+		color-mix(in srgb, #ffffff 64%, var(--workbench-glow)) 50%,
+		color-mix(in srgb, var(--workbench-glow) 34%, transparent) 56%,
+		transparent 66%
+	);
+}
+
+.workbench-view[data-glow-motion='sheen'] .workbench-block:hover::before {
+	animation: workbench-glow-sheen 4.8s ease-in-out infinite;
+}
+
+@keyframes workbench-glow-sheen {
+	0%,
+	22% {
+		background-position: 170% 0;
+		opacity: 0;
+	}
+	30% {
+		opacity: 0.92;
+	}
+	64% {
+		background-position: -70% 0;
+		opacity: 0.7;
+	}
+	65%,
+	100% {
+		background-position: -70% 0;
+		opacity: 0;
+	}
+}
+
+/* ---------- 扫描线：短亮线自上而下巡检，后方带一截渐变拖尾 ---------- */
+.workbench-view[data-glow-motion='scan'] .workbench-block::before {
+	top: -56px;
+	right: 0;
+	bottom: auto;
+	left: 0;
+	height: 56px;
+	border-radius: 0;
+	background-image: linear-gradient(
+		to bottom,
+		transparent 0%,
+		color-mix(in srgb, var(--workbench-glow) 3%, transparent) 48%,
+		color-mix(in srgb, var(--workbench-glow) 12%, transparent) 80%,
+		color-mix(in srgb, var(--workbench-glow) 32%, transparent) 95%,
+		color-mix(in srgb, var(--workbench-glow) 72%, #ffffff) 100%
+	);
+}
+
+.workbench-view[data-glow-motion='scan'] .workbench-block:hover::before {
+	animation: workbench-glow-scan 3.8s linear infinite;
+}
+
+@keyframes workbench-glow-scan {
+	0% {
+		top: -56px;
+		opacity: 0;
+	}
+	8% {
+		opacity: 0.88;
+	}
+	88% {
+		opacity: 0.62;
+	}
+	100% {
+		top: 100%;
+		opacity: 0;
+	}
+}
+
+/* ---------- 光标聚光：跟随指针的径向光斑；触屏回落到顶部静态光斑 ---------- */
+.workbench-view[data-glow-motion='spotlight'] .workbench-block::before {
+	background-image: radial-gradient(
+		110px circle at var(--workbench-glow-x, 50%) var(--workbench-glow-y, 12%),
+		color-mix(in srgb, var(--workbench-glow) 20%, transparent) 0%,
+		color-mix(in srgb, var(--workbench-glow) 5%, transparent) 50%,
+		transparent 74%
+	);
+}
+
+/* 四角折角：用 ::after 画 8 条细线（每角一横一竖），不增加 DOM 节点。
+   inset: 0 = 贴着卡片最外沿（绝对定位的包含块是 padding box，即边框内侧）；
+   卡片 overflow: hidden + 圆角会把臂端按圆角裁掉，所以折角能真正贴到四个角上。
+   pointer-events: none 保证不吃卡片点击。 */
+.workbench-view.has-hud .workbench-block::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	background-image:
+		linear-gradient(var(--workbench-hud, currentColor), var(--workbench-hud, currentColor)),
+		linear-gradient(var(--workbench-hud, currentColor), var(--workbench-hud, currentColor)),
+		linear-gradient(var(--workbench-hud, currentColor), var(--workbench-hud, currentColor)),
+		linear-gradient(var(--workbench-hud, currentColor), var(--workbench-hud, currentColor)),
+		linear-gradient(var(--workbench-hud, currentColor), var(--workbench-hud, currentColor)),
+		linear-gradient(var(--workbench-hud, currentColor), var(--workbench-hud, currentColor)),
+		linear-gradient(var(--workbench-hud, currentColor), var(--workbench-hud, currentColor)),
+		linear-gradient(var(--workbench-hud, currentColor), var(--workbench-hud, currentColor));
+	background-repeat: no-repeat;
+	background-size:
+		10px 1px, 1px 10px,
+		10px 1px, 1px 10px,
+		10px 1px, 1px 10px,
+		10px 1px, 1px 10px;
+	background-position:
+		left top, left top,
+		right top, right top,
+		left bottom, left bottom,
+		right bottom, right bottom;
+}
+
+/* ==================== 页面点阵纹理 ==================== */
+/* 纹理只追加 background-* 长声明，绝不改写已有 `background:` 简写——简写会把 image 重置为 none，
+   所以必须在简写之后另起声明；颜色仍由各自的简写负责。
+   只铺在 .workbench-grid 上：它用同一份底色盖在 .workbench-overlay 之上，铺在 overlay 会被遮住；
+   若连同视图根一起铺，surfaceBg 为空（网格底色透明）时会出现两层错位的点。 */
+.workbench-view.has-texture .workbench-grid {
+	background-image: var(--workbench-texture-image, none);
+	background-size: var(--workbench-texture-size, auto);
+	background-repeat: repeat;
+}
+
+/* 页面纹理只铺在页面底色（视图根 / overlay）上。
+   导航条不再继承页面纹理：它有独立的「导航栏纹理」轴，否则选「无纹理」时
+   页面点阵仍会透进导航条，和导航纹理叠成脏格子。 */
+.workbench-view.has-texture.workbench-overlay,
+.workbench-view.has-texture:not(.workbench-overlay) {
+	background-image: var(--workbench-texture-image, none);
+	background-size: var(--workbench-texture-size, auto);
+	background-repeat: repeat;
+}
+
+/* 卡片也铺同一张纹理：看板的卡片常占满页面，只铺网格时纹理只剩 8px 间隙里的一点点。
+   卡片底色是 color-mix 半透明，纹理作为**上层**背景图叠在上面，密度与网格完全同源同一张图；
+   卡片的底色/描边/模糊规则都不动，只是多了一层背景图。 */
+.workbench-view.has-texture .workbench-block {
+	background-image: var(--workbench-texture-image, none);
+	background-size: var(--workbench-texture-size, auto);
+	background-repeat: repeat;
+}
+
+/* ==================== 导航纹理轴 ====================
+   纹理只画在导航条表面，不参与底色/模糊/文字色。
+   预设都是低对比图案：避免和页面网格叠成脏格子；碳纤维由两层反向斜线织成。 */
+.workbench-view:is(
+	[data-nav-texture='fog'],
+	[data-nav-texture='brushed'],
+	[data-nav-texture='carbon'],
+	[data-nav-texture='topo'],
+	[data-nav-texture='dots']
+) .workbench-nav {
+	background-image: var(--workbench-nav-texture-image, none);
+	background-size: var(--workbench-nav-texture-size, auto);
+	background-repeat: repeat;
+}
+
+.workbench-view[data-nav-texture='fog'] {
+	--workbench-nav-texture-image: radial-gradient(
+		120% 180% at 50% -40%,
+		color-mix(in srgb, var(--workbench-effective-accent, var(--interactive-accent)) 6%, transparent),
+		transparent 62%
+	);
+	--workbench-nav-texture-size: 100% 100%;
+}
+
+.workbench-view[data-nav-texture='brushed'] {
+	--workbench-nav-texture-image: repeating-linear-gradient(
+		115deg,
+		transparent 0 4px,
+		color-mix(in srgb, var(--workbench-effective-accent, var(--interactive-accent)) 2.2%, transparent) 4px 5px
+	);
+	--workbench-nav-texture-size: auto;
+}
+
+.workbench-view[data-nav-texture='carbon'] {
+	--workbench-nav-texture-image:
+		repeating-linear-gradient(
+			45deg,
+			transparent 0 2px,
+			color-mix(in srgb, var(--workbench-effective-accent, var(--interactive-accent)) 2.4%, transparent) 2px 3px
+		),
+		repeating-linear-gradient(
+			-45deg,
+			transparent 0 2px,
+			color-mix(in srgb, var(--workbench-effective-accent, var(--interactive-accent)) 1.7%, transparent) 2px 3px
+		);
+	--workbench-nav-texture-size: auto;
+	--workbench-nav-texture-repeat: repeat, repeat;
+}
+
+.workbench-view[data-nav-texture='topo'] {
+	--workbench-nav-texture-image: repeating-radial-gradient(
+		ellipse 90% 260% at 50% 50%,
+		transparent 0 14px,
+		color-mix(in srgb, var(--workbench-effective-accent, var(--interactive-accent)) 3.2%, transparent) 14px 14.8px
+	);
+	--workbench-nav-texture-size: 100% 100%;
+}
+
+.workbench-view[data-nav-texture='dots'] {
+	--workbench-nav-texture-image: radial-gradient(
+		color-mix(in srgb, var(--workbench-effective-accent, var(--interactive-accent)) 5.5%, transparent) 0.7px,
+		transparent 1px
+	);
+	--workbench-nav-texture-size: 16px 16px;
+}
+
+/* ==================== 页面外框样式（frame='hud'） ====================
+   五种预设共用一套 DOM：静态刻度 / 遥测扫描保留左刻度轨 + 底部仪表带 + 右斜纹轨；
+   呼吸光框只留内描边与四角；数据流只留左右总线与底栏光带；边界扫描用内边界 + 横向巡检带。
+   外框统一叠在页面背景上，不参与布局。
+   主色一律取强调色（--workbench-accent，未设时跟随 Obsidian）；灰阶是设计稿固定值。
+   外框从导航下沿开始：--hud-nav-h 是渲染/外观预览后写入的导航条实测高度。
+   z-index: 2 是刻意的：.workbench-main 是 z-index: 1 且带自己的底色，装饰必须压在它上面。 */
+.workbench-view .workbench-frame {
+	display: none;
+}
+
+.workbench-view.has-frame .workbench-frame {
+	display: block;
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	pointer-events: none;
+	overflow: hidden;
+}
+
+/* 顶部导航本身就是页面框架的一部分；外框只框内容区，不穿进导航栏。 */
+.workbench-view.has-frame:not(.workbench-nav-left):not(.workbench-nav-right):not(.workbench-nav-bottom) .workbench-frame {
+	top: var(--hud-nav-h, 0px);
+}
+
+.workbench-view.has-frame.workbench-nav-bottom .workbench-frame {
+	bottom: var(--hud-nav-h, 0px);
+}
+
+/* 左右侧栏导航同理：外框只框内容区，不从侧栏中间穿过去。 */
+.workbench-view.has-frame.workbench-nav-left .workbench-frame {
+	left: var(--workbench-side-nav-w, 200px);
+}
+
+.workbench-view.has-frame.workbench-nav-right .workbench-frame {
+	right: var(--workbench-side-nav-w, 200px);
+}
+
+/* ---------- 左轨：8×50 的刻度块循环，水平居中的 8px 列 ---------- */
+.workbench-view.has-frame .workbench-frame-left {
+	position: absolute;
+	left: 0;
+	top: 8px;
+	bottom: 16px;
+	width: 16px;
+	display: flex;
+	justify-content: center;
+	overflow: hidden;
+}
+
+/* 刻度行由渲染层按轨道高度铺（每 5px 一行）；动效开关只改行宽，布局不变。 */
+.workbench-view .workbench-frame-scale {
+	position: relative;
+	width: 8px;
+	height: 100%;
+}
+
+.workbench-view .workbench-frame-tick {
+	position: absolute;
+	left: 0;
+	height: 1px;
+}
+
+.workbench-view[data-frame-motion='telemetry'] .workbench-frame-tick {
+	transition: width 0.7s ease-in-out;
+}
+
+.workbench-view .workbench-frame-tick[data-tone='accent'] {
+	background: var(--workbench-accent, var(--interactive-accent));
+}
+
+/* 浅色刻度压到 55% 透明度：暗底上纯白/浅灰的 1px 线太跳，会抢强调色的注意力 */
+.workbench-view .workbench-frame-tick[data-tone='grey-eaeaea'] {
+	background: color-mix(in srgb, #eaeaea 55%, transparent);
+}
+
+.workbench-view .workbench-frame-tick[data-tone='grey-d9d9d9'] {
+	background: color-mix(in srgb, #d9d9d9 55%, transparent);
+}
+
+/* ---------- 底栏：16px 高，内部一行 1px 线段 + 弹性填充 ---------- */
+.workbench-view.has-frame .workbench-frame-bottom {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 16px;
+	padding: 0 4px;
+	display: flex;
+	align-items: center;
+}
+
+.workbench-view .workbench-frame-row {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	height: 8px;
+	overflow: hidden;
+}
+
+.workbench-view .workbench-frame-line {
+	height: 1px;
+	flex: 0 0 auto;
+}
+
+.workbench-view .workbench-frame-line.is-flex {
+	flex: 1 1 0;
+	min-width: 1px;
+}
+
+/* 端头小栈：6px 灰 / 2px 强调 / 10px 浅灰，三行 1px 线，总高 8px */
+.workbench-view .workbench-frame-cap {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: flex-start;
+	gap: 2px;
+	height: 8px;
+	flex: 0 0 auto;
+}
+
+.workbench-view .workbench-frame-cap.is-end {
+	align-items: flex-end;
+}
+
+.workbench-view .workbench-frame-cap > span {
+	flex: 0 0 auto;
+}
+
+/* 强调色三连：4px，100% / 80% / 60% */
+.workbench-view .workbench-frame-triplet {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: 0 0 auto;
+}
+
+.workbench-view .workbench-frame-line[data-tone='accent'],
+.workbench-view .workbench-frame-cap > span[data-tone='accent'] {
+	background: var(--workbench-accent, var(--interactive-accent));
+}
+
+.workbench-view .workbench-frame-line[data-tone='accent-80'] {
+	background: color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 80%, transparent);
+}
+
+.workbench-view .workbench-frame-line[data-tone='accent-60'] {
+	background: color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 60%, transparent);
+}
+
+.workbench-view .workbench-frame-line[data-tone='white'] {
+	background: #ffffff;
+}
+
+.workbench-view .workbench-frame-line[data-tone='grey-666'],
+.workbench-view .workbench-frame-cap > span[data-tone='grey-666'] {
+	background: #666666;
+}
+
+.workbench-view .workbench-frame-line[data-tone='grey-333'] {
+	background: #333333;
+}
+
+.workbench-view .workbench-frame-line[data-tone='grey-ccc'],
+.workbench-view .workbench-frame-cap > span[data-tone='grey-ccc'] {
+	background: #cccccc;
+}
+
+/* ---------- 右轨：两根竖线夹一段斜纹带，上下各一个 10px 端头 ---------- */
+.workbench-view.has-frame .workbench-frame-right {
+	position: absolute;
+	right: 0;
+	top: 8px;
+	bottom: 16px;
+	width: 16px;
+	padding-right: 4px;
+	display: flex;
+	justify-content: flex-end;
+	overflow: hidden;
+}
+
+.workbench-view .workbench-frame-rail {
+	width: 4px;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+}
+
+.workbench-view .workbench-frame-cap-mark {
+	width: 3px;
+	height: 10px;
+	background: #cccccc;
+	flex: 0 0 auto;
+}
+
+.workbench-view .workbench-frame-stem {
+	width: 3px;
+	flex: 1 1 0;
+	position: relative;
+}
+
+.workbench-view .workbench-frame-stem::before {
+	content: '';
+	position: absolute;
+	left: 1px;
+	width: 1px;
+	background: #666666;
+}
+
+.workbench-view .workbench-frame-stem.is-upper::before {
+	top: 0;
+	bottom: 8px;
+}
+
+.workbench-view .workbench-frame-stem.is-lower::before {
+	top: 8px;
+	bottom: 0;
+}
+
+/* 斜纹带：4×8 的平行四边形 tile，垂直重复；用 mask 上色，才能跟随强调色 */
+.workbench-view .workbench-frame-dashes {
+	position: relative;
+	width: 4px;
+	flex: 1 1 0;
+	/* 底色就是强调色的 20%：动效只改透明度，不换颜色 */
+	background-color: color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 20%, transparent);
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='8'%3E%3Cpath d='M0 4L4 0V4L0 8V4Z' fill='%23ffffff'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='8'%3E%3Cpath d='M0 4L4 0V4L0 8V4Z' fill='%23ffffff'/%3E%3C/svg%3E");
+	-webkit-mask-size: 4px 8px;
+	mask-size: 4px 8px;
+	-webkit-mask-repeat: repeat;
+	mask-repeat: repeat;
+}
+
+/* ---------- 右侧动效：光点沿竖线自由落体 → 斜纹带高亮缓慢下扫 → 第三段下落、触底反弹并淡出 ----------
+   三段共用同一个 6.4s 周期，靠关键帧百分比接力：
+   0–20% 第一段下落；24–56% 斜纹高亮；58–88% 第三段下落 + 反弹；88–94% 淡出；剩下静置到循环。
+   光点是强调色圆点 + 一圈同色微光；高亮层放在 .workbench-frame-dashes 里，
+   会自动被父级的 mask 裁成同一组斜纹。 */
+.workbench-view .workbench-frame-drop {
+	position: absolute;
+	left: 0;
+	width: 3px;
+	height: 3px;
+	border-radius: 50%;
+	background: var(--workbench-accent, var(--interactive-accent));
+	box-shadow: 0 0 6px var(--workbench-accent, var(--interactive-accent));
+	opacity: 0;
+	pointer-events: none;
+}
+
+.workbench-view .workbench-frame-glow {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	/* 高亮带 = 同一强调色铺满不透明度；中段留一段 100% 平台，两端渐隐到 20% 底色 */
+	background-image: linear-gradient(
+		to bottom,
+		transparent 0%,
+		var(--workbench-accent, var(--interactive-accent)) 30%,
+		var(--workbench-accent, var(--interactive-accent)) 70%,
+		transparent 100%
+	);
+	background-size: 100% 42%;
+	background-repeat: no-repeat;
+	background-position: 0 -42%;
+	pointer-events: none;
+}
+
+.workbench-view[data-frame-motion='telemetry'] .workbench-frame-drop.is-upper {
+	animation: workbench-frame-drop-in 6.4s linear infinite;
+}
+
+.workbench-view[data-frame-motion='telemetry'] .workbench-frame-drop.is-lower {
+	animation: workbench-frame-drop-out 6.4s linear infinite;
+}
+
+.workbench-view[data-frame-motion='telemetry'] .workbench-frame-glow {
+	animation: workbench-frame-sweep 6.4s linear infinite;
+}
+
+/* 第一段：从竖线顶端自由落体到靠近斜纹带的一侧（竖线底部留 8px） */
+@keyframes workbench-frame-drop-in {
+	0% {
+		top: 0;
+		opacity: 0;
+		animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.55);
+	}
+	3% {
+		top: 0;
+		opacity: 1;
+	}
+	20% {
+		top: calc(100% - 8px);
+		opacity: 1;
+	}
+	23% {
+		top: calc(100% - 8px);
+		opacity: 0;
+	}
+	100% {
+		top: calc(100% - 8px);
+		opacity: 0;
+	}
+}
+
+/* 第二段：斜纹带的自上而下高亮（缓进缓出） */
+@keyframes workbench-frame-sweep {
+	0%,
+	20% {
+		background-position: 0 -42%;
+		opacity: 0;
+	}
+	24% {
+		opacity: 1;
+	}
+	56% {
+		background-position: 0 142%;
+		opacity: 1;
+		animation-timing-function: ease-in-out;
+	}
+	62% {
+		background-position: 0 142%;
+		opacity: 0;
+	}
+	100% {
+		background-position: 0 142%;
+		opacity: 0;
+	}
+}
+
+/* 第三段：从竖线下沿继续下落，触底后小幅反弹，再落下时逐步淡出 */
+@keyframes workbench-frame-drop-out {
+	0%,
+	56% {
+		top: 8px;
+		opacity: 0;
+	}
+	58% {
+		top: 8px;
+		opacity: 1;
+		animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.55);
+	}
+	76% {
+		top: calc(100% - 3px);
+		opacity: 1;
+		animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1);
+	}
+	82% {
+		top: calc(100% - 13px);
+		opacity: 1;
+		animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.55);
+	}
+	88% {
+		top: calc(100% - 3px);
+		opacity: 0.55;
+	}
+	94% {
+		top: calc(100% - 3px);
+		opacity: 0;
+	}
+	100% {
+		top: calc(100% - 3px);
+		opacity: 0;
+	}
+}
+
+/* ---------- 呼吸光框：收掉技术刻度，只留一圈内描边和四角刻线 ---------- */
+.workbench-view[data-frame-motion='breathe'] .workbench-frame-left,
+.workbench-view[data-frame-motion='breathe'] .workbench-frame-bottom,
+.workbench-view[data-frame-motion='breathe'] .workbench-frame-right,
+.workbench-view[data-frame-motion='scan'] .workbench-frame-left,
+.workbench-view[data-frame-motion='scan'] .workbench-frame-bottom,
+.workbench-view[data-frame-motion='scan'] .workbench-frame-right {
+	display: none;
+}
+
+.workbench-view[data-frame-motion='breathe'] .workbench-frame::before,
+.workbench-view[data-frame-motion='scan'] .workbench-frame::before {
+	content: '';
+	position: absolute;
+	inset: 8px;
+	/* 角臂只占外框与内容之间的留白：页面内距 16px 时 = 6px，向内最多 22px。
+	   否则 22px 的固定角臂会越过卡片边缘，看起来像盖在卡片上。 */
+	--workbench-frame-corner: clamp(4px, calc(var(--workbench-page-pad, 16px) - 10px), 22px);
+	border: 1px solid color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 36%, transparent);
+	border-radius: 0;
+	background-image:
+		linear-gradient(var(--workbench-accent, var(--interactive-accent)), var(--workbench-accent, var(--interactive-accent))),
+		linear-gradient(var(--workbench-accent, var(--interactive-accent)), var(--workbench-accent, var(--interactive-accent))),
+		linear-gradient(var(--workbench-accent, var(--interactive-accent)), var(--workbench-accent, var(--interactive-accent))),
+		linear-gradient(var(--workbench-accent, var(--interactive-accent)), var(--workbench-accent, var(--interactive-accent))),
+		linear-gradient(var(--workbench-accent, var(--interactive-accent)), var(--workbench-accent, var(--interactive-accent))),
+		linear-gradient(var(--workbench-accent, var(--interactive-accent)), var(--workbench-accent, var(--interactive-accent))),
+		linear-gradient(var(--workbench-accent, var(--interactive-accent)), var(--workbench-accent, var(--interactive-accent))),
+		linear-gradient(var(--workbench-accent, var(--interactive-accent)), var(--workbench-accent, var(--interactive-accent)));
+	background-repeat: no-repeat;
+	background-size:
+		var(--workbench-frame-corner) 2px, 2px var(--workbench-frame-corner),
+		var(--workbench-frame-corner) 2px, 2px var(--workbench-frame-corner),
+		var(--workbench-frame-corner) 2px, 2px var(--workbench-frame-corner),
+		var(--workbench-frame-corner) 2px, 2px var(--workbench-frame-corner);
+	background-position:
+		left top, left top,
+		right top, right top,
+		left bottom, left bottom,
+		right bottom, right bottom;
+	pointer-events: none;
+}
+
+.workbench-view[data-frame-motion='breathe'] .workbench-frame::before {
+	animation: workbench-frame-breathe-outline 5.6s ease-in-out infinite;
+}
+
+@keyframes workbench-frame-breathe-outline {
+	0%,
+	100% {
+		opacity: 0.68;
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 4%, transparent);
+	}
+	50% {
+		opacity: 1;
+		box-shadow:
+			inset 0 0 0 1px color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 8%, transparent),
+			0 0 30px color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 18%, transparent);
+	}
+}
+
+/* ---------- 数据流：左右两条竖向总线，数据块自上而下，底栏横向总线 ---------- */
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-left::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	right: 3px;
+	bottom: 0;
+	width: 1px;
+	background: color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 28%, transparent);
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-left::after {
+	content: '';
+	position: absolute;
+	top: -20px;
+	right: 1px;
+	width: 5px;
+	height: 20px;
+	border-radius: 3px;
+	opacity: 0;
+	background: linear-gradient(
+		to bottom,
+		transparent,
+		color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 80%, transparent)
+	);
+	box-shadow: 0 0 9px color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 50%, transparent);
+	animation: workbench-frame-left-packet 4.2s linear infinite;
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-tick {
+	opacity: 0.34;
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-dashes,
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-cap-mark {
+	display: none;
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-stem::before {
+	background: color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 34%, transparent);
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-drop {
+	width: 4px;
+	height: 8px;
+	border-radius: 2px;
+	animation: workbench-frame-packet 3.4s linear infinite;
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-drop.is-lower {
+	animation-delay: -1.7s;
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-bottom {
+	height: 12px;
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-row {
+	height: 3px;
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 20%, transparent);
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-row > * {
+	display: none;
+}
+
+.workbench-view[data-frame-motion='dataflow'] .workbench-frame-row::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 22%;
+	opacity: 0;
+	background: linear-gradient(
+		90deg,
+		transparent,
+		color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 72%, transparent),
+		transparent
+	);
+	animation: workbench-frame-data-bus 3.6s linear infinite;
+	pointer-events: none;
+}
+
+@keyframes workbench-frame-left-packet {
+	0% {
+		top: -20px;
+		opacity: 0;
+	}
+	9% {
+		opacity: 0.95;
+	}
+	88% {
+		opacity: 0.8;
+	}
+	100% {
+		top: 100%;
+		opacity: 0;
+	}
+}
+
+@keyframes workbench-frame-packet {
+	0% {
+		top: -8px;
+		opacity: 0;
+	}
+	8% {
+		opacity: 1;
+	}
+	86% {
+		opacity: 0.82;
+	}
+	100% {
+		top: calc(100% - 4px);
+		opacity: 0;
+	}
+}
+
+@keyframes workbench-frame-data-bus {
+	0% {
+		transform: translateX(-120%);
+		opacity: 0;
+	}
+	12% {
+		opacity: 0.9;
+	}
+	84% {
+		opacity: 0.8;
+	}
+	100% {
+		transform: translateX(460%);
+		opacity: 0;
+	}
+}
+
+/* ---------- 边界扫描：静态内边界 + 四角，横向巡检光带自上而下走一遍 ---------- */
+.workbench-view[data-frame-motion='scan'] .workbench-frame::after {
+	content: '';
+	position: absolute;
+	top: -56px;
+	right: 8px;
+	left: 8px;
+	height: 56px;
+	background: linear-gradient(
+		to bottom,
+		transparent 0%,
+		color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 3%, transparent) 52%,
+		color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 14%, transparent) 84%,
+		color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 58%, transparent) 97%,
+		color-mix(in srgb, var(--workbench-accent, var(--interactive-accent)) 82%, transparent) 100%
+	);
+	animation: workbench-frame-boundary-scan 5.2s linear infinite;
+	pointer-events: none;
+}
+
+@keyframes workbench-frame-boundary-scan {
+	0% {
+		top: -56px;
+		opacity: 0;
+	}
+	7% {
+		opacity: 0.92;
+	}
+	90% {
+		opacity: 0.65;
+	}
+	100% {
+		top: calc(100% - 8px);
+		opacity: 0;
+	}
+}
+
+/* 系统要求减少动效时，位置定格、刻度不再跳变 */
+@media (prefers-reduced-motion: reduce) {
+	.workbench-view.has-frame-motion .workbench-frame,
+	.workbench-view.has-frame-motion .workbench-frame::before,
+	.workbench-view.has-frame-motion .workbench-frame::after,
+	.workbench-view.has-frame-motion .workbench-frame *,
+	.workbench-view.has-frame-motion .workbench-frame *::before,
+	.workbench-view.has-frame-motion .workbench-frame *::after {
+		animation: none !important;
+		transition: none !important;
+	}
+
+	/* 卡片外观动效不做呼吸 / 扫光 / 巡检：hover 时只留一圈静态描边 */
+	.workbench-view.has-glow .workbench-block:hover,
+	.workbench-view.has-glow .workbench-block:hover::before,
+	.workbench-view.has-glow .workbench-block:hover .workbench-glow-ring,
+	.workbench-view.has-glow .workbench-block:hover .workbench-glow-ring rect {
+		animation: none;
+	}
+
+	.workbench-view.has-glow .workbench-block:hover::before {
+		opacity: 0;
+	}
+
+	.workbench-view.has-glow .workbench-block:hover .workbench-glow-ring rect:not(:first-child) {
+		display: none;
+	}
+
+	.workbench-view.has-glow .workbench-block:hover .workbench-glow-ring rect {
+		stroke-dasharray: none !important;
+		stroke-opacity: 0.6;
+	}
+
+}
+
+/* ==================== 卡片滚动条颜色 ==================== */
+/* 只覆盖 Obsidian 自己的滚动条变量（见 app.css 的 body.styled-scrollbars ::-webkit-scrollbar*），
+   自定义属性会继承，所以卡片内所有滚动容器——笔记卡正文、表格、代码块、组件卡自己的滚动区
+   ——一起跟随，不需要动组件代码。空轴不写 token、也不加类，这两条规则不成立 = 跟随 Obsidian。
+   注意：iframe 卡（html 卡、外链卡）里的滚动条属于另一个文档，管不到。 */
+.workbench-view.has-scrollbar-thumb {
+	--scrollbar-thumb-bg: var(--workbench-scrollbar-thumb);
+	--scrollbar-active-thumb-bg: var(--workbench-scrollbar-thumb);
+}
+
+.workbench-view.has-scrollbar-track {
+	--scrollbar-bg: var(--workbench-scrollbar-track);
+}
+
+/* 关掉「样式化滚动条」时 Obsidian 走标准 scrollbar-color（写在 body 上），
+   这里用刚覆盖的同一组变量在视图根再声明一次，两种模式都盖到。 */
+.workbench-view.has-scrollbar-thumb,
+.workbench-view.has-scrollbar-track {
+	scrollbar-color: var(--scrollbar-thumb-bg) var(--scrollbar-bg);
+}
+
+/* 同上，但落在元素本身上并带 !important：全局片段常写 `* { scrollbar-color: … }`，
+   那是元素上的直接声明，会赢过从 .workbench-view 继承下来的值（继承永远输给声明）。 */
+.workbench-view.has-scrollbar-thumb,
+.workbench-view.has-scrollbar-thumb * {
+	scrollbar-color: var(--workbench-scrollbar-thumb) var(--workbench-scrollbar-track, transparent) !important;
+}
+
+/* 宽度轴：必须让浏览器走 WebKit 自绘，否则 macOS 的原生 overlay 滚动条不认 ::-webkit-scrollbar 宽度。
+   和形状轴一样把标准 scrollbar-color/width 退回 auto，再单独声明槽宽。 */
+.workbench-view.has-scrollbar-width,
+.workbench-view.has-scrollbar-width * {
+	scrollbar-color: auto !important;
+	scrollbar-width: auto !important;
+}
+
+.workbench-view.has-scrollbar-width::-webkit-scrollbar,
+.workbench-view.has-scrollbar-width *::-webkit-scrollbar {
+	width: var(--workbench-scrollbar-width, 4px) !important;
+	height: var(--workbench-scrollbar-width, 4px) !important;
+}
+
+/* 形状轴必须画在 ::-webkit-scrollbar-thumb 上。macOS 的原生 overlay 滚动条一旦收到
+   scrollbar-color / scrollbar-width，浏览器就不再绘制这套伪元素，圆角/直角会失效。
+   选过形状后把它们退回 auto，强制走 WebKit 自绘；宽度由上面的宽度轴接管。 */
+.workbench-view.has-scrollbar-shape,
+.workbench-view.has-scrollbar-shape * {
+	scrollbar-color: auto !important;
+	scrollbar-width: auto !important;
+}
+
+/* macOS 上 Obsidian 根本不加 body.styled-scrollbars（原生 overlay 滚动条，见 app.css 里
+   `isMacOS || document.body.addClass("styled-scrollbars")`），所以在 mac 上只覆盖
+   --scrollbar-* 变量不会改变外观。这里在看板子树里自己声明一套 ::-webkit-scrollbar，
+   与 Obsidian 在 Windows/Linux 上的那套等价，作用域只到看板内部。
+   代价：看板里的滚动条从「系统 overlay」变成「常显」——不这样就没法着色。
+   width/height 只在宽度轴显式存在时写；radius 交给形状轴或样式片段。
+
+   全部声明带 !important：用户样式片段里常见 `*::-webkit-scrollbar-thumb { background-color:
+   var(--xxx) !important }` 这种全局兜底，不带 !important 的插件规则一律被它盖掉（实测过）。
+   这几条只在轴上显式设了颜色时才存在，所以抢优先级是符合用户本意的。 */
+.workbench-view.has-scrollbar-thumb::-webkit-scrollbar-thumb,
+.workbench-view.has-scrollbar-thumb *::-webkit-scrollbar-thumb {
+	background-color: var(--workbench-scrollbar-thumb) !important;
+	background-clip: padding-box;
+}
+
+/* 滑块形状轴：只有显式选过「圆角 / 直角」才写 token 并加类；
+   「跟随样式片段」时这条规则不成立，用户片段里的 border-radius 原样生效。 */
+.workbench-view.has-scrollbar-shape::-webkit-scrollbar-thumb,
+.workbench-view.has-scrollbar-shape *::-webkit-scrollbar-thumb {
+	border-radius: var(--workbench-scrollbar-radius) !important;
+}
+
+/* 用户片段常用「透明边框 + background-clip: padding-box」给滑块内缩（本机片段是 4px 总宽
+   + 四边 2px 边框）。macOS 上原本走原生 thin 滚动条，这套伪元素不生效；一旦为了形状切到
+   WebKit 自绘，左右各 2px 会把 4px 宽滑块的内容盒挤成 0，滚动条看起来就「消失」了。
+   选过形状后直接清掉全部边框：滑块占满片段定义的槽宽（本机 4px），不再被内缩。 */
+.workbench-view.has-scrollbar-shape::-webkit-scrollbar-thumb,
+.workbench-view.has-scrollbar-shape *::-webkit-scrollbar-thumb {
+	border: 0 !important;
+}
+
+.workbench-view.has-scrollbar-track::-webkit-scrollbar-track,
+.workbench-view.has-scrollbar-track *::-webkit-scrollbar-track {
+	background-color: var(--workbench-scrollbar-track) !important;
+}
+
+.workbench-view.has-scrollbar-thumb::-webkit-scrollbar-corner,
+.workbench-view.has-scrollbar-thumb *::-webkit-scrollbar-corner {
+	background: transparent !important;
+}
+
+.workbench-view .workbench-block.selected {
+	border-color: var(--workbench-accent, var(--interactive-accent));
+	box-shadow: 0 0 0 2px var(--workbench-accent, var(--interactive-accent));
+}
+
+/* 旧的全局主题样式枚举已随统一外观模型删除：卡片外观现在全部由 --workbench-* token 驱动，
+   基础 .workbench-block 规则即默认外观。 */
+
+.workbench-view .workbench-block-content {
+	height: 100%;
+	/* 卡片正文统一 12px；标题、Markdown 标题层级和组件大数字仍按各自层级缩放。 */
+	--workbench-card-font-size: 12px;
+	--font-text-size: var(--workbench-card-font-size);
+	font-size: var(--workbench-card-font-size);
+	line-height: var(--line-height-normal);
+	min-height: 0;
+	position: relative;
+	/* 自成一层（stacking context，层级 0）：组件卡里的内容再写多大的 z-index 也关在这一层里，
+	   永远压不到卡片的动作浮层（.workbench-block-actions 是它的兄弟，层级更高） */
+	z-index: 0;
+}
+
+/* Obsidian 会在 Markdown 渲染层重新声明字号；卡片内直接钉回正文轴，
+   避免笔记正文、嵌入笔记与引用预览各走一套 --font-*。 */
+.workbench-view .workbench-block-content .markdown-rendered,
+.workbench-view .workbench-block-content .markdown-preview-view,
+.workbench-view .workbench-block-content .markdown-embed-content {
+	font-size: var(--workbench-card-font-size, 12px);
+}
+
+.workbench-view .workbench-block-content pre {
+	white-space: pre-wrap;
+	word-break: break-word;
+	max-width: 100%;
+}
+
+.workbench-view .workbench-block-content code {
+	word-break: break-all;
+}
+
+
+
+.workbench-view .workbench-block-content img {
+	max-width: 100%;
+	height: auto;
+}
+
+.workbench-view .workbench-block-content table {
+	display: block;
+	max-width: 100%;
+	width: auto;
+	overflow-x: auto;
+	font-size: inherit;
+	border-collapse: collapse;
+	margin: 4px 0;
+}
+
+.workbench-view .workbench-block-content th,
+.workbench-view .workbench-block-content td {
+	border: 1px solid var(--background-modifier-border);
+	padding: 4px 8px;
+	text-align: left;
+	white-space: nowrap;
+}
+
+.workbench-view .workbench-block-content th {
+	/* 底色不在这里定：由下面 --workbench-table-header-bg 那条统一给（与数据库表头同一档），
+	   这里只保留字重。 */
+	font-weight: var(--bold-weight);
+}
+
+/* ==================== 卡片内表格：底色透明 ====================
+   目标：表格跟着卡片底色走。卡片底色不透明度 < 100% 或页面设了背景图时，
+   表格不该是一块实心色板。
+   Obsidian 默认的 --table-background 本来就是 transparent，问题出在用户 CSS 片段
+   （本机 theme.css：`.theme-dark table / table th / table td { background-color: #2f2f2f !important }`）。
+   片段带 !important，这里只能同样用 !important，并且靠更高特异性（多一层类）压回去；
+   dataview 那几条专门盖过 `.theme-dark .dataview.table-view-table th` 这类三类选择器。
+   hover / 选中 / 聚焦态不在这里清，交互反馈照旧。 */
+.workbench-view .workbench-block-content table,
+.workbench-view .workbench-block-content thead,
+.workbench-view .workbench-block-content tbody,
+.workbench-view .workbench-block-content tfoot,
+.workbench-view .workbench-block-content tr,
+.workbench-view .workbench-block-content td,
+.workbench-view .workbench-block-content .dataview.table-view-table,
+.workbench-view .workbench-block-content .dataview.table-view-table thead,
+.workbench-view .workbench-block-content .dataview.table-view-table tbody,
+.workbench-view .workbench-block-content .dataview.table-view-table tr,
+.workbench-view .workbench-block-content .dataview.table-view-table td {
+	background-color: transparent !important;
+}
+
+/* 表头行反过来要有一档底色，取数据库表头（.bases-thead）的同一个公式：
+   卡片底色再叠一层，卡片实心时与卡片同色，半透明时多压一层、淡淡地暗一档。
+   公式只写一次（--workbench-table-header-bg），Markdown 表头与数据库表头共用。 */
+.workbench-view .workbench-block-content {
+	--workbench-table-header-bg: color-mix(
+		in srgb,
+		var(--workbench-panel-bg, var(--background-primary)) var(--workbench-block-fill, 100%),
+		transparent
+	);
+}
+
+.workbench-view .workbench-block-content th,
+.workbench-view .workbench-block-content .dataview.table-view-table th {
+	background-color: var(--workbench-table-header-bg) !important;
+}
+
+/* 数据库（Base）表格是 div 结构，用户片段的 table 选择器碰不到它，
+   实心色来自 Obsidian 自己的 --bases-table-* 与 --background-primary(-alt)
+   （本机主题把后两者钉成 #282828，所以卡片半透明时还是一块实心）。
+   容器 / 表体 / 分组 / 汇总底全部清掉；表头与汇总行是 sticky 的，
+   全透明会让滚动的行从文字下面穿过去，因此给它们卡片底色的同一套公式：
+   卡片实心时与卡片同色（看起来无缝、也挡得住滚动内容），半透明时跟着一起透。 */
+.workbench-view .workbench-block-content .bases-view,
+.workbench-view .workbench-block-content .bases-embed {
+	/* Bases 默认表格正文是 --font-smaller；统一跟随卡片正文的 12px。 */
+	--bases-table-font-size: var(--workbench-card-font-size, 12px);
+	font-size: var(--workbench-card-font-size, 12px);
+	--bases-table-header-background: transparent;
+	--bases-table-group-background: transparent;
+	--bases-table-summary-background: transparent;
+}
+
+.workbench-view .workbench-block-content .bases-table-container,
+.workbench-view .workbench-block-content .bases-tbody,
+.workbench-view .workbench-block-content .bases-table-group-summary-row.bases-tr {
+	background: transparent;
+}
+
+.workbench-view .workbench-block-content .bases-thead,
+.workbench-view .workbench-block-content .bases-table-footer {
+	background-color: var(--workbench-table-header-bg);
+}
+
+.workbench-view .workbench-block-content .workbench-note-block {
+	max-width: 100%;
+	overflow-x: auto;
+	height: 100%;
+	/* 卡片内距（默认 12px）会把滚动条一起推离卡片边框。容器向右多伸「内距 - 6px」，
+	   再用等量右内距把正文顶回原位：文本宽度不变，滚动条离边框 6px。 */
+	--workbench-note-scroll-inset: clamp(0px, var(--workbench-block-pad, 12px) - 6px, 42px);
+	box-sizing: border-box;
+	width: calc(100% + var(--workbench-note-scroll-inset));
+	max-width: none;
+	margin-right: calc(-1 * var(--workbench-note-scroll-inset));
+	padding-right: var(--workbench-note-scroll-inset);
+}
+
+.workbench-view .workbench-block-content .workbench-note-block p {
+	margin: 0;
+}
+
+.workbench-view .workbench-block-content .workbench-note-block .markdown-embed {
+	height: 100%;
+}
+
+.workbench-view .workbench-block-content .workbench-note-block .markdown-embed-content {
+	height: 100%;
+	overflow: auto;
+	max-height: none;
+}
+
+.workbench-view .workbench-block-content .workbench-note-block .markdown-embed-link {
+	display: none;
+}
+
+/* HTML 卡片：iframe 铺满卡片内容区。allow-same-origin 下页面自带的 body 背景可能透明，
+   这里给一个与主题一致的底色，避免深色主题下浅色文字看不见。 */
+.workbench-view .workbench-block-content .workbench-file-iframe-wrap {
+	position: relative;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+}
+
+.workbench-view .workbench-block-content .workbench-file-iframe {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	border-radius: 4px;
+	background: var(--background-primary);
+}
+
+/* 媒体嵌入（![[x.png]] / audio / video）按卡片尺寸收缩，别撑破卡片。
+   PDF 由 Obsidian 自己的 pdf-embed 决定高度，这里不动它的内部结构。 */
+.workbench-view .workbench-block-content .workbench-note-block .internal-embed.media-embed img,
+.workbench-view .workbench-block-content .workbench-note-block .internal-embed.media-embed video {
+	max-width: 100%;
+	max-height: 100%;
+	object-fit: contain;
+}
+
+/* Base 嵌入（![[xxx.base]]）高度链补全：
+   markdown 转换器会把 ![[...]] 包进 <p>，导致 .bases-embed 的父级高度为 auto，
+   所有 height:100% 均解析为 auto，地图容器无确定高度，MapLibre 初始化后画布空白。
+   这里给 <p> 和 .bases-embed 补上确定高度 + flex 链，让地图填满卡片。
+   注意：选择器限定 .internal-embed.bases-embed（嵌入场景），
+   ```base 代码块是 .block-language-base.bases-embed，不能被这些规则污染。 */
+.workbench-view .workbench-block-content p:has(> .internal-embed.bases-embed) {
+	height: 100%;
+}
+
+.workbench-view .workbench-block-content .internal-embed.bases-embed {
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+}
+
+.workbench-view .workbench-block-content .internal-embed.bases-embed .bases-header {
+	flex-shrink: 0;
+}
+
+.workbench-view .workbench-block-content .internal-embed.bases-embed .bases-view {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+}
+
+.workbench-view .workbench-block-content .internal-embed.bases-embed .bases-map-container {
+	height: 100%;
+}
+
+.workbench-view .workbench-block-content .internal-embed.bases-embed .bases-map.maplibregl-map {
+	height: 100% !important;
+}
+
+.workbench-view .workbench-block-content .dataview.table-view-table {
+	width: auto;
+	max-width: 100%;
+	font-size: inherit;
+}
+
+/* DataviewJS 输出约束：卡片宽度由用户拖拽决定，dataviewjs 生成的块级内容
+   不得撑破卡片。这里只限制 max-width / min-width，让内容跟随卡片收缩；
+   正常内容会自然适配，因此不额外制造常驻横向滚动条（note-block 的
+   overflow-x:auto 仅作为极端情况的兜底）。 */
+.workbench-view .workbench-block-content .block-language-dataviewjs {
+	max-width: 100%;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.workbench-view .workbench-block-content .block-language-dataviewjs > * {
+	max-width: 100%;
+	min-width: 0;
+}
+
+.workbench-view .workbench-block-content blockquote {
+	margin-left: 0;
+	padding-left: 12px;
+}
+
+.workbench-view .workbench-block-resize {
+	position: absolute;
+	bottom: 0;
+	right: 0;
+	width: 16px;
+	height: 16px;
+	cursor: nwse-resize;
+	background: linear-gradient(135deg, transparent 50%, var(--text-muted) 50%);
+	border-radius: 0 0 8px 0;
+	/* 只在把手上禁用浏览器的平移/缩放：手指从右下角起拖就是缩放卡片，
+	   不从这里起的手势仍归正文滚动（把手只在编辑模式存在） */
+	touch-action: none;
+}
+
+/* 触屏编辑模式的拖拽把手：桌面不显示（鼠标直接拖整张卡，路径不变）。
+   手指按在正文上是滚动，所以触屏只从把手或标题栏起拖；
+   touch-action: none 只加在这两处，正文内容的滚动不受影响。 */
+.workbench-view .workbench-block-grip {
+	position: absolute;
+	bottom: 2px;
+	left: 2px;
+	width: 24px;
+	height: 24px;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	z-index: 21;
+	border-radius: 4px;
+	border: 1px solid var(--workbench-border, var(--background-modifier-border));
+	background: color-mix(in srgb, var(--workbench-panel-bg, var(--background-primary)) 88%, transparent);
+	color: var(--workbench-text-muted, var(--text-muted));
+	cursor: grab;
+	touch-action: none;
+}
+
+.workbench-view .workbench-block-grip .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+/* 触屏 + 编辑模式：显出把手、放大缩放把手的命中区（16px 对指尖太小），
+   并把标题栏临时当拖动区（标题栏本来就不滚动，禁用平移不会影响正文）。
+   桌面端整套规则不成立，鼠标拖拽路径逐像素不变。 */
+@media (hover: none) {
+	.workbench-view.is-editing .workbench-block-grip {
+		display: flex;
+	}
+
+	.workbench-view.is-editing .workbench-block-resize {
+		width: 26px;
+		height: 26px;
+	}
+
+	.workbench-view.is-editing .workbench-block-header {
+		touch-action: none;
+	}
+}
+
+.workbench-view .workbench-block-orphaned {
+	color: var(--text-error);
+	font-style: italic;
+	padding: 8px;
+}
+
+/* ==================== Block Header & Settings ==================== */
+/* 有标题栏时启用 flex 列布局：只有真正显示标题的卡片才有标题栏（编辑/查看一致）。
+   编辑模式的复制/设置按钮改为卡片右上角的悬停浮层，不再占用标题栏。 */
+.workbench-view .workbench-block.has-header {
+	display: flex;
+	flex-direction: column;
+}
+
+/* 标题栏固定高度：不随内容或字号撑高，也不跟随密度。
+   内容盒 = 34 - 4(上内边距) - 4(下内边距) - 1(底边线) = 25px；
+   子元素最高的是标题行盒 18px、装饰图标 16px，都在 25px 内，不溢出。
+   动作按钮已是卡片浮层，不参与这个高度。 */
+.workbench-view .workbench-block {
+	--workbench-header-h: 34px;
+}
+
+.workbench-view .workbench-block-header {
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	box-sizing: border-box;
+	height: var(--workbench-header-h, 34px);
+	/* 负边距抵消卡片内边距；用 token 跟随密度，默认 12px = 今天 */
+	margin: calc(-1 * var(--workbench-block-pad, 12px)) calc(-1 * var(--workbench-block-pad, 12px)) 10px calc(-1 * var(--workbench-block-pad, 12px));
+	padding: 4px 12px;
+	border-bottom: var(--workbench-border-width, 1px) solid var(--workbench-border, var(--background-modifier-border));
+	/* 先给一条普通 background 作为 color-mix 不受支持时的兜底；
+	   卡片标题不透明度只让标题栏底色透，标题文字/装饰/按钮不受影响，缺省 100% = 实心 */
+	background: var(--workbench-panel-alt-bg, var(--background-secondary));
+	background: color-mix(in srgb, var(--workbench-panel-alt-bg, var(--background-secondary)) var(--workbench-block-title-fill, 100%), transparent);
+}
+
+.workbench-view .workbench-block-title {
+	flex: 1;
+	min-width: 0;
+	font-size: 13px;
+	/* 固定行盒：Obsidian 的 --line-height-normal / 字号设置不再能撑高标题栏 */
+	line-height: 18px;
+	font-weight: var(--bold-weight);
+	color: var(--workbench-text, var(--text-normal));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 卡片头部装饰：由**卡片自己**的 data-header-decor 驱动（渲染层写入，来源是卡片的 `decor:` 行）。
+   默认是 'dot'（文件里不写行）；'none' 不匹配任何规则，退回无装饰外观。
+   圆点/下划线是纯 CSS，图标是真实 DOM。 */
+.workbench-block[data-header-decor="dot"] .workbench-block-header {
+	gap: 8px;
+}
+
+.workbench-block[data-header-decor="dot"] .workbench-block-title::before {
+	content: '';
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 8px;
+	border-radius: 50%;
+	background: var(--workbench-accent, var(--interactive-accent));
+	vertical-align: middle;
+}
+
+/* 下划线：与圆点同视觉重量的强调色下划线，不改动布局。 */
+.workbench-block[data-header-decor="underline"] .workbench-block-title {
+	text-decoration: underline;
+	text-decoration-color: var(--workbench-accent, var(--interactive-accent));
+	text-decoration-thickness: 2px;
+	text-underline-offset: 3px;
+}
+
+/* 图标装饰：卡头内、标题前的真实图标 span（渲染层 setIcon 写入）。 */
+.workbench-view .workbench-block-decor-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	margin-right: 8px;
+	color: var(--workbench-accent, var(--interactive-accent));
+	vertical-align: middle;
+}
+
+.workbench-view .workbench-block-decor-icon .svg-icon {
+	width: 16px;
+	height: 16px;
+}
+
+/* ==================== NODE 编号（可选轴） ====================
+   卡片标题栏右侧的页面内序号；由外观设置开关驱动，不依赖具体样式。
+   编号只占卡头右侧，不参与布局，长标题在右侧留出安全区。 */
+.workbench-view.has-node-label .workbench-grid {
+	counter-reset: workbench-node;
+}
+
+.workbench-view.has-node-label .workbench-block {
+	counter-increment: workbench-node;
+}
+
+.workbench-view.has-node-label .workbench-block-header {
+	position: relative;
+	padding-right: 58px;
+}
+
+.workbench-view.has-node-label .workbench-block-header::after {
+	content: 'NODE ' counter(workbench-node, decimal-leading-zero);
+	position: absolute;
+	top: 50%;
+	right: 6px;
+	transform: translateY(-50%);
+	color: color-mix(in srgb, var(--workbench-text, var(--text-normal)) var(--workbench-node-label-opacity, 32%), transparent);
+	font-family: var(--workbench-font-ui, var(--font-interface));
+	font-size: 8px;
+	font-weight: 600;
+	letter-spacing: 0.12em;
+	pointer-events: none;
+}
+
+.workbench-view .workbench-block.has-header .workbench-block-content {
+	flex: 1;
+	min-height: 0;
+	height: auto;
+}
+
+/* 动作浮层是绝对定位的置顶层，**不占布局位置**，所以标题/装饰图标保持原位、不为它让位
+   （浮层只在鼠标进到左上角触发区时出现，压在标题之上而不是把标题挤开）。 */
+
+/* 卡片动作（打开源笔记 / 复制 / 设置）：卡片最左上角的浮层。
+   复制与设置只在编辑模式渲染，查看（锁定）模式只留「打开源笔记」。
+   浮层**未触发时整块不接指针**（opacity: 0 + pointer-events: none）：原来容器恒 auto，
+   于是在卡片左上角压出一块 70×26 的点击死区——查看模式下正文里那条链接点不动。
+   现在由紧跟其后的 .workbench-block-actions-hotspot 承接左上角悬停（见下一条），
+   浮层只在 :hover / :focus-within 时才 pointer-events: auto。 */
+.workbench-view .workbench-block-actions {
+	position: absolute;
+	/* 顶到卡片最左上角：容器外沿贴 0/0（触发区从角上开始），内距 3px 让按钮本身
+	   不落在卡片 8px 圆角的裁剪弧里 */
+	top: 0;
+	left: 0;
+	/* 置顶层：高于内容层（content 的 z-index 0）与任何组件内部的层级，
+	   所以组件卡（日历 / 每日看板 / iframe）也盖不住它 */
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 3px;
+	border-radius: 0 0 5px 0;
+	/* 极轻的背衬：按钮叠在任意内容上仍能读清，不喧宾夺主 */
+	background: color-mix(in srgb, var(--workbench-panel-bg, var(--background-primary)) 88%, transparent);
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.12s ease;
+}
+
+/* 左上角悬停唤起区：这是「打开源笔记」的**唯一**入口，桌面查看模式必须还能用鼠标
+   从左上角唤起，所以保留一块透明热区。它只有按钮本身的尺寸（28×26），不是原来的
+   70×26；触屏下整块关掉（见 @media (hover: none)），查看模式在手机上不留死区。
+   它必须排在 .workbench-block-actions 之前（~ 兄弟选择器）。 */
+.workbench-view .workbench-block-actions-hotspot {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 28px;
+	height: 26px;
+	z-index: 19;
+	background: transparent;
+}
+
+/* 出现时机：鼠标移到左上角热区（或键盘 Tab 进按钮）才显示，
+   悬停卡片其它位置一律不显示——读内容时按钮不会闪。编辑与查看（锁定）模式同样适用，
+   锁定模式下浮层里只有「打开源笔记」一个按钮（复制 / 设置在编辑模式才渲染）。 */
+.workbench-view .workbench-block-actions-hotspot:hover ~ .workbench-block-actions,
+.workbench-view .workbench-block-actions:hover,
+.workbench-view .workbench-block-actions:focus-within {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+/* 只有露出后才能点：隐藏状态下这块只有容器（点了什么也不发生），
+   「打开源笔记」不会被盲点触发。 */
+.workbench-view .workbench-block-actions:hover > button,
+.workbench-view .workbench-block-actions:focus-within > button {
+	pointer-events: auto;
+}
+
+/* 触屏没有 hover：只有编辑模式常显且可点（查看模式常显会让阅读时一直浮着一个按钮）。
+   热区一并关掉：手指不需要「悬停」这块区域，留着只会挡正文点击。 */
+@media (hover: none) {
+	.workbench-view.is-editing .workbench-block-actions,
+	.workbench-view.is-editing .workbench-block-actions > button {
+		opacity: 1;
+		pointer-events: auto;
+	}
+
+	.workbench-view .workbench-block-actions-hotspot {
+		display: none;
+	}
+}
+
+/* 打开源笔记 / 复制 / 设置图标按钮：统一字形/尺寸/颜色/悬停。
+   固定盒高（border-box）：收紧到 20px —— 13px 图标 + 1px 纵向内边距 + 2px 边框，
+   贴角时不压到标题栏高度（34px）。 */
+.workbench-view .workbench-block-open,
+.workbench-view .workbench-block-gear,
+.workbench-view .workbench-block-copy {
+	flex-shrink: 0;
+	box-sizing: border-box;
+	height: 20px;
+	padding: 1px 4px;
+	border: 1px solid var(--workbench-border, var(--background-modifier-border));
+	border-radius: 3px;
+	background: var(--workbench-panel-bg, var(--background-primary));
+	cursor: pointer;
+	font-size: 14px;
+	color: var(--workbench-text-muted, var(--text-muted));
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	line-height: 1;
+	/* 浮层隐藏时不接收点击（由浮层露出/触屏规则重新打开），
+	   否则卡片右上角那块透明按钮会被盲点命中 */
+	pointer-events: none;
+}
+
+/* 图标本身也收小：不再走 Obsidian 默认的 16px（--icon-size） */
+.workbench-view .workbench-block-open .svg-icon,
+.workbench-view .workbench-block-gear .svg-icon,
+.workbench-view .workbench-block-copy .svg-icon {
+	width: 13px;
+	height: 13px;
+}
+
+.workbench-view .workbench-block-open:hover,
+.workbench-view .workbench-block-gear:hover,
+.workbench-view .workbench-block-copy:hover {
+	border-color: var(--workbench-accent, var(--background-modifier-border));
+	background: var(--workbench-accent-soft, var(--background-modifier-hover));
+	color: var(--workbench-text, var(--text-normal));
+}
+
+/* Block settings modal sections（卡片设置 / 日历设置） */
+.workbench-block-settings-section {
+	margin-top: 18px;
+	padding-top: 12px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+/* 无标题分区：标题已移除，但仍保留顶部分隔线来分隔相邻参数；
+   首个分区由下方 .block-settings-modal .modal-content > .workbench-block-settings-section:first-child 去掉顶部线 */
+.workbench-block-settings-section--untitled {
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.workbench-block-settings-section-title {
+	margin: 0 0 8px 0;
+	font-size: 13px;
+	font-weight: var(--bold-weight);
+	color: var(--text-muted);
+}
+
+/* 参数行缩进：只把文字块（标签 + 说明）内缩一个字符，分组标题（x=0）与分区顶部分隔线
+   保持齐平。不缩整行，控件列继续停在原来的右侧栅格上。
+   选择器带 .block-settings-modal，优先级高于 Obsidian / 主题自带的 .setting-item-info 规则。 */
+.block-settings-modal .workbench-block-settings-section .setting-item-info {
+	box-sizing: border-box;
+	padding-inline-start: 1ch;
+}
+
+/* 非 Setting 的参数块（级联编辑器）同样内缩，与上面的文字块对齐 */
+.block-settings-modal .workbench-block-settings-section .workbench-cascade-editor {
+	padding-inline-start: 1ch;
+}
+
+/* 级联笔记编辑器：本身不是 Setting 行，单独补一条分隔线；间距从 TS 内联移到这里 */
+.workbench-cascade-editor {
+	margin: 0 0 8px;
+	padding-top: 12px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+/* 级联编辑器的小标题与「+ 添加卡」按钮（原来写在内联样式里） */
+.workbench-cascade-editor-title {
+	margin-bottom: 8px;
+	font-size: 13px;
+	font-weight: var(--bold-weight);
+}
+
+.workbench-cascade-editor-add {
+	width: 100%;
+	margin-top: 4px;
+	padding: 2px 8px;
+	font-size: var(--font-ui-smaller);
+}
+
+/* 级联条目：一行条目分两排（把手 + 来源 + 删除 / 路径或 URL + 标签）。
+   弹窗内容区约 400px，五个控件并排会把路径框压到看不见，所以竖向分层：
+   第一排只放「身份相关」的控件，第二排两个输入框各占一半宽度。 */
+.workbench-cascade-editor-row {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-bottom: 6px;
+	padding: 6px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 4px;
+}
+
+/* 拖拽中的源行半透明（由 renderCascadeSettings 的 dragstart 加上） */
+.workbench-cascade-editor-row.is-dragging {
+	opacity: 0.5;
+}
+
+/* 第一排：把手固定 14px，来源分段按内容定宽，删除由 margin 吃掉剩余空间贴到最右 */
+.workbench-cascade-editor-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+
+/* 来源分段复用卡片类型那套分段控件，只把宽度让出来：
+   原规则里的 width:100% 是给整行 Setting 用的，条目行里必须按内容定宽，
+   否则三段会把删除按钮挤出弹窗。min-width: max-content（.is-label-fit）保证标签不被截断。 */
+.block-settings-modal .workbench-cascade-editor-head .workbench-block-type-segments {
+	width: auto;
+	flex: 0 1 auto;
+	margin-inline-end: auto;
+}
+
+/* 第二排：路径 / URL 吃掉剩余宽度，标签保持 80px（留空 = 取文件名） */
+.workbench-cascade-editor-body {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+
+.workbench-cascade-editor-path {
+	flex: 1 1 auto;
+	width: auto;
+	min-width: 0;
+	padding: 2px 6px;
+	font-size: var(--font-ui-smaller);
+}
+
+.workbench-cascade-editor-label {
+	flex: 0 0 80px;
+	width: 80px;
+	padding: 2px 4px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s, 4px);
+	font-size: var(--font-ui-smaller);
+}
+
+/* 拖拽把手：只有按住它才武装行的 draggable（见 renderCascadeSettings） */
+.workbench-cascade-editor-handle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	cursor: grab;
+	color: var(--text-muted);
+}
+
+.workbench-cascade-editor-handle:active {
+	cursor: grabbing;
+}
+
+.workbench-cascade-editor-handle svg {
+	width: 14px;
+	height: 14px;
+}
+
+.workbench-cascade-editor-row.is-drop-before::before,
+.workbench-cascade-editor-row.is-drop-after::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 2px;
+	border-radius: 1px;
+	background: var(--interactive-accent);
+	pointer-events: none;
+}
+
+.workbench-cascade-editor-row.is-drop-before::before {
+	top: -3px;
+}
+
+.workbench-cascade-editor-row.is-drop-after::after {
+	bottom: -3px;
+}
+
+/* 外观弹窗：参数区自己滚，底部按钮栏固定。
+   不用 sticky —— 弹窗底色可能半透明，内容会从按钮栏下面透出来（实测过）。
+   改成 .modal-content 纵向 flex：参数区 .workbench-theme-body 吃满剩余高度并滚动，
+   按钮栏是它的兄弟节点，永远压在底边、下面没有任何内容。 */
+.modal.workbench-theme-modal .modal-content {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.modal.workbench-theme-modal .workbench-theme-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	/* 固定高度：四个页签的参数条数差很多（全局 4 条 / 卡片 16 条），
+	   让高度跟着内容走会让弹窗在翻页时上下跳。这里把参数区钉死，
+	   超过的部分在区里滚动；窗口很矮时按 60vh 缩。 */
+	height: min(60vh, 520px);
+}
+
+.modal.workbench-theme-modal .modal-content > .modal-button-container {
+	flex: 0 0 auto;
+	margin: 0;
+	/* 分割线与按钮之间留出一段空白：按钮看起来才像贴在弹窗底部，
+	   否则那条线紧贴按钮，视觉上像按钮组的上盖子。 */
+	padding: 18px 0 2px;
+	border-top: 1px solid var(--background-modifier-border);
+	justify-content: center;
+}
+
+/* 外观弹窗：样式选择/名称区（常驻，不属于任何页签） */
+.modal.workbench-theme-modal .workbench-theme-head {
+	flex: 0 0 auto;
+}
+
+/* 外观弹窗：分组页签栏。常驻在滚动区之外，翻页时不会被滚走。
+   页签是普通 button，必须把 Obsidian 的按钮外观（背景/边框/阴影/高度）全部按掉。 */
+.modal.workbench-theme-modal .workbench-theme-tabs {
+	flex: 0 0 auto;
+	display: flex;
+	gap: 4px;
+	overflow-x: auto;
+	padding-bottom: 8px;
+	margin-bottom: 6px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	scrollbar-width: none;
+}
+
+.modal.workbench-theme-modal .workbench-theme-tabs::-webkit-scrollbar {
+	display: none;
+}
+
+.modal.workbench-theme-modal .workbench-theme-tab {
+	flex: 0 0 auto;
+	height: auto;
+	padding: 4px 12px;
+	border: none;
+	box-shadow: none;
+	background: transparent;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: 1.6;
+	cursor: pointer;
+	border-radius: 4px;
+}
+
+.modal.workbench-theme-modal .workbench-theme-tab:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+	box-shadow: none;
+}
+
+.modal.workbench-theme-modal .workbench-theme-tab.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+/* 样式库列表（设置页）：每条一行，点行设为默认样式，▲▼ 调顺序 */
+.workbench-style-list {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	margin: 4px 0 10px;
+}
+
+.workbench-style-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 8px;
+	border-radius: 4px;
+	cursor: pointer;
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+.workbench-style-row:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.workbench-style-row.is-active {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+	font-weight: 600;
+}
+
+.workbench-style-row .workbench-style-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.workbench-style-row .workbench-style-move {
+	padding: 0 3px;
+	font-size: 10px;
+	line-height: 1;
+	color: var(--text-faint);
+}
+
+.workbench-style-row .workbench-style-move:hover {
+	color: var(--text-normal);
+}
+
+.workbench-style-row .workbench-style-move.is-disabled {
+	opacity: 0.25;
+	pointer-events: none;
+}
+
+/* 外观弹窗：行内校验错误 */
+.workbench-theme-error {
+	font-size: 12px;
+	color: var(--text-error);
+}
+
+/* 外观弹窗：字体分组标题（与上面的颜色/形状轴分节） */
+.workbench-theme-group-title {
+	margin: 0 0 4px;
+	font-size: var(--font-ui-medium, 14px);
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--text-muted);
+}
+
+/* 分组之间的分割线：单独一条，不挂在标题上——标题只管写名字。
+   第一条分组标题前面没有线（弹窗自有页签栏的分隔）。 */
+.workbench-theme-group-sep {
+	height: 1px;
+	margin: 12px 0 7px;
+	background: var(--background-modifier-border);
+}
+
+/* 参数行略收紧：组内细项之间不画分割线，只在分组之间保留一条。 */
+.modal.workbench-theme-modal .workbench-theme-body .setting-item {
+	padding-top: 8px;
+	padding-bottom: 8px;
+	border: none;
+	box-shadow: none;
+}
+
+.modal.workbench-theme-modal .setting-item.workbench-setting-disabled {
+	opacity: 0.52;
+}
+
+.modal.workbench-theme-modal .setting-item.workbench-setting-disabled input[disabled] {
+	cursor: not-allowed;
+}
+
+/* 顶部样式选择旁的草稿状态：参数一改立即出现，避免下拉仍显示预设名造成误解。 */
+.workbench-theme-custom-badge {
+	display: inline-block;
+	margin-left: 8px;
+	padding: 0 5px;
+	border: 1px solid color-mix(in srgb, var(--text-accent) 42%, transparent);
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--text-accent) 10%, transparent);
+	color: var(--text-accent);
+	font-size: 10px;
+	font-weight: 500;
+	line-height: 16px;
+	vertical-align: 1px;
+}
+
+.workbench-theme-custom-badge.is-hidden {
+	display: none;
+}
+
+/* 字体行：设置行允许换行（窄弹窗里控件列会落到下一行），
+   摘要与预览各占整行，不会被按钮挤成省略号。 */
+.workbench-theme-font {
+	flex-wrap: wrap;
+	row-gap: 6px;
+}
+
+/* 摘要：当前字体栈的可读形式（var 引用已翻译），整行宽度、允许换行；空 = 跟随 Obsidian。 */
+.workbench-theme-font-summary {
+	margin-top: 2px;
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+	color: var(--text-normal);
+	overflow-wrap: anywhere;
+}
+
+.workbench-theme-font-summary.is-follow {
+	color: var(--text-muted);
+}
+
+/* 字体预览：在设置行下方自成一行。 */
+.workbench-theme-font-tools {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px 12px;
+	flex-wrap: wrap;
+	margin: -2px 0 10px;
+}
+
+.workbench-theme-font-preview {
+	flex: 1 1 160px;
+	min-width: 0;
+	font-size: 14px;
+	color: var(--text-normal);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* 快捷插入：胶囊按钮，title 里带实际写入的 var(--font-*) 值 */
+.workbench-theme-font-chip {
+	margin: 0;
+	height: auto;
+	padding: 2px 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 999px;
+	background: var(--background-secondary);
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.5;
+	cursor: pointer;
+}
+
+.workbench-theme-font-chip:hover {
+	color: var(--text-normal);
+	border-color: var(--interactive-accent);
+	background: var(--background-secondary);
+}
+
+/* ==================== 字体选择弹窗（Obsidian 外观 → 字体 的交互） ==================== */
+.workbench-font-picker-modal {
+	width: min(680px, 92vw);
+}
+
+/* 标题行：返回箭头 + 轴名 */
+.workbench-font-picker-title {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.workbench-font-picker-back {
+	flex: 0 0 auto;
+	margin-left: -6px;
+}
+
+.workbench-font-picker-title-text {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.workbench-font-picker-desc {
+	margin: 0 0 12px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+}
+
+.workbench-font-picker-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin: 4px 0 4px;
+}
+
+.workbench-font-picker-section-title {
+	font-size: var(--font-ui-small);
+	font-weight: 600;
+	color: var(--text-muted);
+}
+
+.workbench-font-picker-reset {
+	flex: 0 0 auto;
+	margin: 0;
+	height: auto;
+	padding: 2px 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.5;
+	cursor: pointer;
+}
+
+.workbench-font-picker-reset:hover:not(:disabled) {
+	color: var(--text-normal);
+	border-color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+
+.workbench-font-picker-reset:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+/* 已选列表：顺序 = 优先级，第一条实际生效 */
+.workbench-font-picker-selected {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	margin-bottom: 12px;
+}
+
+.workbench-font-picker-row {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 30px;
+	padding: 2px 6px;
+	border-radius: var(--radius-s);
+}
+
+.workbench-font-picker-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.workbench-font-picker-row.is-dragging {
+	opacity: 0.45;
+}
+
+/* 拖拽插入线：落在行上半 → 前，下半 → 后 */
+.workbench-font-picker-row.is-drop-before::before,
+.workbench-font-picker-row.is-drop-after::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 2px;
+	border-radius: 1px;
+	background: var(--interactive-accent);
+	pointer-events: none;
+}
+
+.workbench-font-picker-row.is-drop-before::before {
+	top: -1px;
+}
+
+.workbench-font-picker-row.is-drop-after::after {
+	bottom: -1px;
+}
+
+.workbench-font-picker-handle {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 18px;
+	height: 18px;
+	color: var(--text-faint);
+	cursor: grab;
+	user-select: none;
+}
+
+.workbench-font-picker-handle:active {
+	cursor: grabbing;
+}
+
+.workbench-font-picker-handle svg {
+	width: 14px;
+	height: 14px;
+}
+
+.workbench-font-picker-row-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--font-ui-medium);
+	color: var(--text-normal);
+}
+
+/* var(--font-interface) 之类无法预览：用斜体标签表示「跟随 Obsidian」 */
+.workbench-font-picker-row-name.is-ref {
+	color: var(--text-muted);
+	font-style: italic;
+}
+
+/* 未安装：只降透明度，不删除（配置可能来自另一台设备） */
+.workbench-font-picker-row.is-missing .workbench-font-picker-row-name {
+	opacity: 0.5;
+}
+
+.workbench-font-picker-row-hint {
+	flex: 0 0 auto;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-warning, var(--text-muted));
+	white-space: nowrap;
+}
+
+.workbench-font-picker-remove {
+	flex: 0 0 auto;
+}
+
+/* 搜索框：放大镜图标叠在输入框左侧 */
+.workbench-font-picker-search {
+	position: relative;
+	display: flex;
+	align-items: center;
+	margin-bottom: 8px;
+}
+
+.workbench-font-picker-search-icon {
+	position: absolute;
+	left: 9px;
+	display: flex;
+	color: var(--text-faint);
+	pointer-events: none;
+}
+
+.workbench-font-picker-search-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.workbench-font-picker-search .workbench-font-picker-search-input {
+	width: 100%;
+	padding-left: 30px;
+}
+
+.workbench-font-picker-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-bottom: 10px;
+}
+
+/* 结果列表：限高滚动，避免 200 行把已选列表挤出视野 */
+.workbench-font-picker-results {
+	display: flex;
+	flex-direction: column;
+	max-height: 34vh;
+	overflow-y: auto;
+	padding-top: 4px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.workbench-font-picker-result {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 0 0 auto;
+	padding: 5px 8px;
+	border-radius: var(--radius-s);
+	font-size: var(--font-ui-medium);
+	color: var(--text-normal);
+	cursor: pointer;
+}
+
+.workbench-font-picker-result:hover {
+	background: var(--background-modifier-hover);
+}
+
+.workbench-font-picker-result.is-selected {
+	color: var(--text-muted);
+	cursor: default;
+}
+
+.workbench-font-picker-result.is-selected:hover {
+	background: transparent;
+}
+
+.workbench-font-picker-result-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.workbench-font-picker-result-check {
+	display: flex;
+	flex: 0 0 auto;
+	color: var(--text-accent);
+}
+
+.workbench-font-picker-result-check svg {
+	width: 14px;
+	height: 14px;
+}
+
+.workbench-font-picker-empty {
+	padding: 8px 4px;
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+/* 页脚提示：内置列表兜底 / 还有更多 / 回车手动添加 */
+.workbench-font-picker-footer {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-top: 6px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+.workbench-font-picker-footer-line.mod-warning {
+	color: var(--text-warning, var(--text-muted));
+}
+
+/* ==================== Context Menu ==================== */
+/* 页面标签右键 / 隐藏页面 / 更多 菜单共用（卡片的右键菜单已移除，但导航菜单仍依赖这些规则） */
+.workbench-context-menu {
+	position: fixed;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	padding: 4px 0;
+	z-index: 1000;
+	min-width: 120px;
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+	/* 窄屏 / 横屏手机上菜单可能比视口还高：自带纵向滚动，绝不撑出屏幕。
+	   横向仍裁掉，避免圆角被内容方块顶破。 */
+	overflow-x: hidden;
+	overflow-y: auto;
+	max-height: calc(100vh - 16px);
+}
+
+.workbench-context-menu-item {
+	padding: 6px 14px;
+	cursor: pointer;
+	font-size: 13px;
+	line-height: 1.5;
+	transition: background-color 0.1s;
+}
+
+.workbench-context-menu-item:hover {
+	background: var(--background-modifier-hover);
+}
+
+.workbench-context-menu-item.danger {
+	color: var(--text-error);
+}
+
+/* 置灰项（如栈空时的撤销 / 重做）：不响应 hover，也不给指针 */
+.workbench-context-menu-item.is-disabled {
+	color: var(--text-faint);
+	cursor: default;
+}
+
+.workbench-context-menu-item.is-disabled:hover {
+	background: transparent;
+}
+
+.workbench-context-menu-item.danger:hover {
+	background: var(--text-error);
+	color: var(--text-on-accent);
+}
+
+/* 开关行（锁定 / 已隐藏导航）：整行可点，开关自身不接事件，避免重复触发 */
+.workbench-context-menu-item.workbench-menu-switch {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 24px;
+}
+
+.workbench-menu-switch .checkbox-container {
+	flex-shrink: 0;
+	pointer-events: none;
+}
+
+.workbench-context-menu-separator {
+	height: 1px;
+	background: var(--background-modifier-border);
+	margin: 4px 10px;
+	pointer-events: none;
+}
+
+/* 弹窗里的说明文字（导航设置等） */
+.workbench-modal-hint {
+	margin: 0 0 8px;
+	color: var(--text-muted);
+	font-size: 13px;
+}
+
+/* ==================== Nav Settings Modal ==================== */
+/* 「禁止滚动」打开时行高不生效：整行压暗、输入框禁用（禁用态由 setDisabled 写，视觉在这里统一）。
+   用自有类名而不是 Obsidian 内部的 .is-disabled，避免版本差异把样式带跑。 */
+.page-nav-settings-modal .setting-item.workbench-setting-disabled {
+	opacity: 0.55;
+}
+
+.page-nav-settings-modal .setting-item.workbench-setting-disabled .setting-item-description {
+	color: var(--text-faint);
+}
+
+.page-nav-settings-modal .setting-item.workbench-setting-disabled input[disabled] {
+	cursor: not-allowed;
+	background: var(--background-modifier-form-field);
+}
+
+/* 行高输入框后的单位后缀（px）：只做提示，不参与取值 */
+.page-nav-settings-modal .workbench-row-height-unit {
+	margin-left: 6px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.page-nav-settings-modal .setting-item input[type='number'] {
+	width: 120px;
+}
+
+/* ==================== Block Settings Modal ==================== */
+/* 分组区可滚动，底部按钮固定在弹窗内（不随内容滚走） */
+/* 高度写死（不是 max-height）：标签页内容长短不一，用 max-height 会让弹窗
+   每次切页都跳一下高度。内容统一在 .workbench-block-settings-body 里滚动，
+   标签栏与底部按钮留在固定位置的上下两端。 */
+/* 浮窗挂在 .modal 里并可能超出弹窗边界（尤其弹窗被拖动、自身带 transform 时）：
+   弹窗自身不能裁剪，并且要成为浮窗的定位参照（absolute 用相对弹窗的坐标）。
+   内容区的滚动由 .modal-content 自己负责。 */
+.modal.block-settings-modal {
+	overflow: visible;
+}
+
+.modal.block-settings-modal .modal-content {
+	display: flex;
+	flex-direction: column;
+	height: min(70vh, 720px);
+	overflow: hidden;
+}
+
+/* 卡片类型固定在标签页之上：它决定三页里出现哪些参数，不该藏在其中一页里 */
+.block-settings-modal .workbench-block-settings-typebar {
+	margin: 0 0 4px;
+	padding: 0;
+	border-top: none;
+}
+
+.block-settings-modal .workbench-block-settings-typebar .setting-item {
+	border-top: none;
+	padding-top: 0;
+}
+
+/* 参数行：左标签、右控件。弹窗里的自定义编辑区（按钮、级联）也用它，避免三种对齐方式 */
+.workbench-param-row {
+	border-top: none;
+	padding: 2px 0;
+}
+
+.workbench-param-row .setting-item-name {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+/* 卡片标题 + 标题栏开关合成一行：输入框吃掉剩余宽度，开关固定不缩。
+   窄弹窗（400px）也不许换行挤压，所以输入框 flex:1 1 auto + min-width:0，
+   开关 flex:0 0 auto；控件列自己撑满，标签列只占文字宽度。 */
+.block-settings-modal .workbench-name-title-row {
+	flex-wrap: nowrap;
+	gap: 8px;
+}
+
+.block-settings-modal .workbench-name-title-row .setting-item-info {
+	flex: 0 1 auto;
+}
+
+.block-settings-modal .workbench-name-title-row .setting-item-control {
+	flex: 1 1 auto;
+	min-width: 0;
+	flex-wrap: nowrap;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.block-settings-modal .workbench-name-title-row .setting-item-control input[type='text'] {
+	flex: 1 1 auto;
+	width: auto;
+	min-width: 0;
+}
+
+.block-settings-modal .workbench-name-title-row .checkbox-container {
+	flex: 0 0 auto;
+}
+
+/* 动态笔记：路径行下方的「今天解析为」预览。每次重建都重算，所以永远显示当天结果 */
+.workbench-note-template-preview {
+	/* 上一行是 padding 2px 0 的参数行：负上距把预览贴到输入框下面，不和下一行挤在一起 */
+	margin: -6px 0 6px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	line-height: 1.4;
+	word-break: break-all;
+}
+
+.workbench-note-template-preview .workbench-note-template-missing {
+	color: var(--text-warning, var(--text-muted));
+}
+
+/* 标签页：参数分三页，条目多的一页（快捷操作的按钮列表、日历设置）不再和样式项挤在一列 */
+.block-settings-modal .workbench-block-settings-tabs {
+	display: flex;
+	flex: 0 0 auto;
+	flex-wrap: wrap;
+	gap: 2px;
+	margin: 0 0 12px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.block-settings-modal .workbench-block-settings-tabs button.workbench-block-settings-tab {
+	flex: 0 0 auto;
+	margin: 0 0 -1px;
+	padding: 6px 12px;
+	border: none;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-family: inherit;
+	font-size: var(--font-ui-small);
+	line-height: 1.3;
+	cursor: pointer;
+}
+
+.block-settings-modal .workbench-block-settings-tabs button.workbench-block-settings-tab:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.block-settings-modal .workbench-block-settings-tabs button.workbench-block-settings-tab.is-active {
+	color: var(--text-normal);
+	border-bottom-color: var(--interactive-accent);
+	font-weight: var(--bold-weight);
+}
+
+/* 滚动区：按钮是它的兄弟。留一点右侧余量，滚动条不压住控件 */
+.block-settings-modal .workbench-block-settings-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding-right: 4px;
+	margin-right: -4px;
+}
+
+/* 第一个分区紧贴标题，不画顶部分隔线（只限滚动区的直接子分区：
+   内容组里嵌套的「日历设置」子分区仍然保留自己的分隔线） */
+.block-settings-modal .workbench-block-settings-body > .workbench-block-settings-section:first-child {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: none;
+}
+
+/* 卡片类型：标签与分段控件同一行。行允许换行：控件列窄到装不下整条分段控件时，
+   整条落到第二行，而不是把标签裁掉（见下方 segments 的 min-width）。 */
+.block-settings-modal .workbench-block-settings-section .workbench-block-type-setting {
+	flex-wrap: wrap;
+	row-gap: 6px;
+}
+
+/* 控件列吃掉标签之后的剩余宽度，分段条再按四等分铺满。
+   min-width: 0 允许它参与收缩，真正的下限由分段条自身的 min-width 守住。 */
+.block-settings-modal .workbench-block-settings-section .workbench-block-type-setting .setting-item-control {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin-inline-start: 12px;
+	justify-content: flex-end;
+}
+
+/* 卡片类型 / 按钮类型分段控件：一条圆角外框 + 内部细分割线，等宽分段。
+   选中段用强调色，其余透明。27em 是五段各 5.4em（4 字标签 + 左右 6px 内距）的下限：
+   控件列比它窄时，行外的 flex-wrap 把整条换到下一行，标签不会被裁。 */
+.block-settings-modal .workbench-block-type-segments,
+.workbench-action-popover .workbench-block-type-segments {
+	display: flex;
+	flex: 1 1 auto;
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 27em;
+	margin: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: transparent;
+	overflow: hidden;
+	font-size: var(--font-ui-smaller);
+}
+
+/* 标签超过 2–4 字（英文的 Cascade Notes / External URL）时改按内容定宽：
+   分段仍会分掉剩余空间，但每段至少容得下自己的标签，不截断也不重叠。 */
+.block-settings-modal .workbench-block-type-segments.is-label-fit,
+.workbench-action-popover .workbench-block-type-segments.is-label-fit {
+	min-width: max-content;
+}
+
+.block-settings-modal .workbench-block-type-segments button,
+.workbench-action-popover .workbench-block-type-segments button {
+	flex: 1 1 0;
+	min-width: 0;
+	margin: 0;
+	padding: 4px 6px;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-family: inherit;
+	font-size: inherit;
+	line-height: 1.3;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 0.1s ease-in-out, color 0.1s ease-in-out;
+}
+
+.block-settings-modal .workbench-block-type-segments.is-label-fit button,
+.workbench-action-popover .workbench-block-type-segments.is-label-fit button {
+	flex: 1 1 auto;
+	min-width: max-content;
+}
+
+.block-settings-modal .workbench-block-type-segments button + button,
+.workbench-action-popover .workbench-block-type-segments button + button {
+	border-left: 1px solid var(--background-modifier-border);
+}
+
+.block-settings-modal .workbench-block-type-segments button:hover,
+.workbench-action-popover .workbench-block-type-segments button:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.block-settings-modal .workbench-block-type-segments button.is-active,
+.workbench-action-popover .workbench-block-type-segments button.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	/* 选中段是整块实心色，左分割线落在实心内部会显得脏，去掉 */
+	border-left-color: transparent;
+}
+
+.block-settings-modal .workbench-block-type-segments button.is-active:hover,
+.workbench-action-popover .workbench-block-type-segments button.is-active:hover {
+	background: var(--interactive-accent-hover);
+	color: var(--text-on-accent);
+}
+
+.block-settings-modal .workbench-block-type-segments button:focus-visible,
+.workbench-action-popover .workbench-block-type-segments button:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: -2px;
+}
+
+/* 底部按钮行：固定在内容底部，删除推到最左，与右侧的 取消/保存 分开 */
+.block-settings-modal .modal-button-container {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	margin: 0;
+	padding-top: 12px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+/* 删除：红字 / 无填充 / 红描边；悬停只加一层很淡的红，不改成实心块 */
+.block-settings-modal .block-settings-delete {
+	margin-right: auto;
+	color: var(--text-error);
+	background: transparent;
+	border: 1px solid var(--text-error);
+	border-color: color-mix(in srgb, var(--text-error) 55%, transparent);
+	box-shadow: none;
+}
+
+.block-settings-modal .block-settings-delete:hover {
+	color: var(--text-error);
+	background: var(--background-modifier-hover);
+	background: color-mix(in srgb, var(--text-error) 12%, transparent);
+	border-color: var(--text-error);
+	box-shadow: none;
+}
+
+.block-settings-modal .block-settings-delete:focus-visible {
+	outline: 2px solid var(--text-error);
+	outline-offset: 1px;
+	box-shadow: none;
+}
+
+/* 拖动：只有标题栏（.modal-title，或包住它的 .modal-header）是拖动区，
+   内容区保持默认光标；拖动中整块换成 grabbing（见 BlockSettingsModal.enableDrag） */
+.block-settings-modal .modal-title,
+.block-settings-modal .modal-header {
+	cursor: grab;
+	user-select: none;
+}
+
+.block-settings-modal .modal-close-button,
+.block-settings-modal .modal-header-button {
+	cursor: pointer;
+}
+
+.block-settings-modal.is-dragging,
+.block-settings-modal.is-dragging .modal-title,
+.block-settings-modal.is-dragging .modal-header {
+	cursor: grabbing;
+}
+
+/* 带标题的分区：紧贴上面的字段，不再借分组级的大段外边距 */
+.block-settings-modal .workbench-block-settings-section .workbench-block-settings-section--titled {
+	margin-top: 12px;
+}
+
+/* ==================== URL Block ==================== */
+.workbench-block-content iframe {
+	width: 100%;
+	height: 100%;
+	border: none;
+	border-radius: 4px;
+	background: var(--background-primary);
+}
+
+/* Cascade block layout */
+.workbench-cascade {
+	display: flex;
+	height: 100%;
+	overflow: hidden;
+}
+
+.workbench-cascade.workbench-cascade-narrow {
+	flex-direction: column;
+}
+
+.workbench-cascade-nav {
+	flex: 0 0 var(--cascade-nav-width, 120px);
+	min-width: 0;
+	overflow-y: auto;
+	border-right: 1px solid var(--background-modifier-border);
+	padding: 4px 0;
+}
+
+.workbench-cascade-nav-tabs {
+	display: flex;
+	flex-direction: row;
+	flex: 0 0 auto;
+	width: 100%;
+	box-sizing: border-box;
+	overflow-x: hidden;
+	overflow-y: hidden;
+	border-right: none;
+	border-bottom: 1px solid var(--background-modifier-border);
+	padding: 2px 4px 0 4px;
+	gap: 2px;
+}
+
+.workbench-cascade-nav-tabs + .workbench-cascade-content {
+	/* When tabs are horizontal, content takes full remaining space */
+}
+
+.workbench-cascade-nav-item {
+	padding: 4px 10px;
+	font-size: 12px;
+	cursor: pointer;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--text-muted);
+	border-radius: 0;
+	transition: background-color 0.15s;
+}
+
+.workbench-cascade-nav-item:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.workbench-cascade-nav-item.active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-weight: 600;
+}
+
+/* Horizontal tab variant */
+.workbench-cascade-nav-tabs .workbench-cascade-nav-item {
+	flex-shrink: 0;
+	padding: 3px 8px;
+	font-size: var(--workbench-card-font-size, 12px);
+	border-radius: 4px 4px 0 0;
+}
+
+.workbench-cascade-nav-tabs .workbench-cascade-nav-item.active {
+	border-radius: 4px 4px 0 0;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.workbench-cascade-content {
+	flex: 1;
+	min-width: 0;
+	width: 100%;
+	overflow-y: auto;
+	overflow-x: auto;
+	padding: 8px 10px;
+	font-size: var(--workbench-card-font-size, 12px);
+	line-height: 1.6;
+	box-sizing: border-box;
+}
+
+.workbench-cascade-content .dataview.table-view-table {
+	width: 100% !important;
+	max-width: 100%;
+}
+
+.workbench-cascade-content table {
+	max-width: 100%;
+	font-size: inherit;
+	border-collapse: collapse;
+	margin: 4px 0;
+}
+
+/* ==================== 图标选择器（卡片标题装饰用） ====================
+   复用旧的 workbench-theme-icon-* 类名；这些类此前没有样式，现在补上：
+   搜索框 + 提示行 + 固定高度网格（结果上限 60，网格内部滚动）。 */
+.workbench-theme-icon-picker {
+	margin-top: 8px;
+}
+
+.workbench-theme-icon-search {
+	width: 100%;
+	margin-bottom: 6px;
+}
+
+.workbench-theme-icon-hint {
+	min-height: 1em;
+	margin-bottom: 6px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.workbench-theme-icon-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+	gap: 4px;
+	max-height: 340px;
+	overflow-y: auto;
+	padding: 2px;
+}
+
+.workbench-theme-icon-item {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 34px;
+	border-radius: 4px;
+	cursor: pointer;
+	color: var(--text-muted);
+}
+
+.workbench-theme-icon-item .svg-icon {
+	width: 18px;
+	height: 18px;
+}
+
+.workbench-theme-icon-item:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.workbench-theme-icon-item.is-current {
+	background: var(--background-modifier-active-hover);
+	color: var(--interactive-accent);
+}
+
+/* 设置行里的当前图标预览（卡片设置的「图标」行） */
+.workbench-theme-icon-preview {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	margin-right: 8px;
+	color: var(--workbench-accent, var(--interactive-accent));
+}
+
+/* ==================== 快捷操作卡（启动器宫格） ==================== */
+/* 图标砖 + 下方文字；列数由卡片宽度决定，窄到手机宽度自然变一列 */
+.workbench-view .workbench-launcher {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	width: 100%;
+}
+
+.workbench-view .workbench-launcher-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+	gap: 14px 8px;
+	align-content: start;
+	width: 100%;
+}
+
+.workbench-view .workbench-launcher-tile {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+	border: none;
+	border-radius: var(--radius-m);
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-normal);
+	font-family: inherit;
+	cursor: pointer;
+	width: 100%;
+	min-width: 0;
+	height: auto;
+}
+
+.workbench-view .workbench-launcher-tile:hover {
+	background: transparent;
+}
+
+.workbench-view .workbench-launcher-icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 52px;
+	height: 52px;
+	border-radius: 14px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	color: var(--text-normal);
+	transition: background-color 0.1s ease-in-out, border-color 0.1s ease-in-out;
+}
+
+.workbench-view .workbench-launcher-tile:hover .workbench-launcher-icon {
+	background: var(--interactive-hover);
+	border-color: var(--interactive-accent);
+}
+
+.workbench-view .workbench-launcher-icon svg {
+	width: 24px;
+	height: 24px;
+	stroke-width: 1.6;
+}
+
+/* 图标可以是图片（URL / vault 路径）：铺满图标砖，别撑破圆角 */
+.workbench-view .workbench-launcher-icon img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	border-radius: 12px;
+	display: block;
+}
+
+.workbench-view .workbench-launcher-tile:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.workbench-view .workbench-launcher-label {
+	max-width: 100%;
+	font-size: var(--workbench-card-font-size, 12px);
+	line-height: 1.35;
+	text-align: center;
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	word-break: break-word;
+	color: var(--text-normal);
+}
+
+.workbench-view .workbench-launcher-folder-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 8px;
+	color: var(--text-muted);
+	font-size: var(--workbench-card-font-size, 12px);
+}
+
+.workbench-view .workbench-launcher-folder-head svg {
+	width: 14px;
+	height: 14px;
+}
+
+/* 文件夹分节标题的图标位：与上面的 svg 同尺寸，图片图标按格子缩放 */
+.workbench-view .workbench-launcher-folder-icon {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 14px;
+	height: 14px;
+}
+
+.workbench-view .workbench-launcher-folder-icon img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	border-radius: 4px;
+	display: block;
+}
+
+.workbench-view .workbench-launcher-folder-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ==================== 组件卡（vault 里的 .js） ==================== */
+/* 组件容器撑满卡片并自己滚动：脚本往里写什么都不会撑破栅格 */
+.workbench-component-block { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; overflow: auto; }
+.workbench-component-error { padding: 8px 12px; font-size: var(--font-ui-smaller); color: var(--text-error); }
+.workbench-component-error pre { white-space: pre-wrap; word-break: break-word; max-height: 50%; overflow: auto; }
+
+/* 错误卡里的提示与按钮：文案次要、按钮不抢标题 */
+.workbench-component-error-hint {
+	margin-top: 4px;
+	color: var(--text-muted);
+}
+
+.workbench-component-error button {
+	margin-top: 8px;
+	font-size: var(--font-ui-smaller);
+}
+
+/* 首次运行确认弹窗 */
+.workbench-component-confirm-intro {
+	margin-bottom: 10px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.5;
+}
+
+.workbench-component-confirm-path {
+	margin-bottom: 8px;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	word-break: break-all;
+}
+
+.workbench-component-confirm-code {
+	max-height: 220px;
+	margin: 0 0 12px;
+	padding: 8px 10px;
+	overflow: auto;
+	border-radius: var(--radius-s);
+	background: var(--background-secondary);
+	font-size: var(--font-ui-smaller);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.workbench-component-confirm-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+/* ==================== 快捷操作：条目编辑器 ==================== */
+.workbench-action-editor {
+	margin: 0 0 8px;
+	padding: 0;
+}
+
+.workbench-action-list {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	margin-bottom: 8px;
+}
+
+.workbench-action-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 8px;
+	border-radius: var(--radius-s);
+	cursor: default;
+	position: relative;
+}
+
+.workbench-action-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+/* 行内容：把手之外的部分。缩进只加在这里，把手的横向位置与层级无关 */
+.workbench-action-row-main {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+/* 子项标题与文件夹标题的第 2 个字对齐：只缩进内容区 1ch */
+.workbench-action-row.is-child .workbench-action-row-main {
+	padding-inline-start: 1ch;
+}
+
+.workbench-action-row.is-dragging {
+	opacity: 0.5;
+}
+
+/* 插入位置：拖到行的上半 / 下半各画一条线 */
+.workbench-action-row.drop-before::before,
+.workbench-action-row.drop-after::after {
+	content: '';
+	position: absolute;
+	left: 8px;
+	right: 8px;
+	height: 2px;
+	background: var(--interactive-accent);
+	border-radius: 1px;
+}
+
+.workbench-action-row.drop-before::before {
+	top: -1px;
+}
+
+.workbench-action-row.drop-after::after {
+	bottom: -1px;
+}
+
+.workbench-action-grip {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	color: var(--text-faint);
+	cursor: grab;
+}
+
+.workbench-action-grip svg {
+	width: 14px;
+	height: 14px;
+}
+
+.workbench-action-chevron,
+.workbench-action-row-icon {
+	flex: 0 0 auto;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border-radius: 5px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-muted);
+}
+
+/* 按钮行用来占位、让图标与文件夹行对齐的空槽（与折叠箭头同宽） */
+.workbench-action-chevron-spacer {
+	flex: 0 0 auto;
+	width: 22px;
+	height: 22px;
+}
+
+.workbench-action-row-icon svg {
+	width: 16px;
+	height: 16px;
+}
+
+/* 行内小图标：图片图标按格子缩到 22px，圆角跟着格子走 */
+.workbench-action-row-icon img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	border-radius: 4px;
+	display: block;
+}
+
+.workbench-action-row-label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--font-ui-small);
+	cursor: default;
+}
+
+.workbench-action-row.is-folder .workbench-action-row-label {
+	font-weight: var(--bold-weight);
+}
+
+.workbench-action-count {
+	flex: 0 0 auto;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+/* 悬停才出现：齿轮 / 复制 / 删除（对应「设置、复制、删除」，拖拽靠左侧把手） */
+.workbench-action-row-actions {
+	display: flex;
+	flex: 0 0 auto;
+	gap: 2px;
+}
+
+.workbench-action-row-actions .clickable-icon {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+}
+
+.workbench-action-footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 4px;
+}
+
+.workbench-action-footer button {
+	margin: 0;
+}
+
+/* 级联条目行尾的删除：图标按钮，悬停变红 */
+.workbench-cascade-delete {
+	flex: 0 0 auto;
+	color: var(--text-muted);
+}
+
+.workbench-cascade-delete:hover {
+	color: var(--text-error);
+}
+
+/* ==================== 快捷操作：条目设置浮窗 ==================== */
+.workbench-action-popover {
+	position: fixed;
+	z-index: var(--layer-menu, 1000);
+	box-sizing: border-box;
+	width: 400px;
+	max-width: calc(100vw - 24px);
+	padding: 12px 16px 8px;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	box-shadow: var(--shadow-s, 0 4px 16px rgba(0, 0, 0, 0.2));
+}
+
+.workbench-action-popover .setting-item {
+	border-top: none;
+	padding: 4px 0;
+}
+
+/* 面板标题 + 关闭按钮（对齐卡片设置弹窗的头部）；标题条就是拖动把手 */
+.workbench-action-popover-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-bottom: 8px;
+	margin-bottom: 8px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	cursor: grab;
+	user-select: none;
+	/* 触屏上拖标题条是移动浮窗，不要被当成滚动页面 */
+	touch-action: none;
+}
+
+.workbench-action-popover.is-dragging .workbench-action-popover-header {
+	cursor: grabbing;
+}
+
+.workbench-action-popover.is-dragging {
+	box-shadow: var(--shadow-l, 0 8px 24px rgba(0, 0, 0, 0.3));
+}
+
+.workbench-action-popover-title {
+	font-size: var(--font-ui-medium);
+	font-weight: var(--bold-weight);
+	color: var(--text-normal);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.workbench-action-popover-close {
+	flex: 0 0 auto;
+}
+
+/* 标题行控件：图标按钮在前，输入框吃掉剩余宽度（图标不是输入框） */
+.workbench-action-title-control {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+/* 目标对象：标签在上、输入框独占一行，宽度撑满浮窗 */
+.workbench-stacked-row {
+	flex-wrap: wrap;
+	row-gap: 4px;
+}
+
+.workbench-stacked-row .setting-item-info {
+	flex: 1 1 100%;
+	padding-inline-start: 0;
+}
+
+.workbench-stacked-row .setting-item-control {
+	flex: 1 1 100%;
+	margin-inline-start: 0;
+	padding-top: 2px;
+}
+
+.workbench-stacked-row .setting-item-control input[type="text"] {
+	width: 100%;
+}
+
+.workbench-action-popover-icon {
+	flex: 0 0 auto;
+	width: 40px;
+	height: 40px;
+	padding: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.workbench-action-popover-icon svg {
+	width: 20px;
+	height: 20px;
+}
+
+.workbench-action-popover-icon img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	border-radius: inherit;
+	display: block;
+}
+
+.workbench-action-popover-label {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+/* 图标底色：原生取色器 + 清除按钮 */
+.workbench-action-color {
+	width: 46px;
+	height: 26px;
+	padding: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: transparent;
+	cursor: pointer;
+}
+
+@media (max-width: 520px) {
+	.workbench-view .workbench-nav-brand {
+		color: var(--workbench-accent, var(--interactive-accent));
+	}
+}
+
+/* ==================== 外观轴：导航品牌 / 排版 / 纹理 / 切角 ==================== */
+
+/* 顶部导航两端的信息条。只有主题里填了文字才会渲染，不影响现有导航。 */
+.workbench-view .workbench-nav-brand,
+.workbench-view .workbench-nav-meta {
+	flex: 0 0 auto;
+	max-width: 22vw;
+	overflow: hidden;
+	color: var(--workbench-text-muted, var(--text-muted));
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1.2;
+	letter-spacing: 0.08em;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.workbench-view .workbench-nav-brand {
+	padding-right: 12px;
+	border-right: 1px solid var(--workbench-border, var(--background-modifier-border));
+}
+
+.workbench-view .workbench-nav-meta {
+	padding-left: 12px;
+	border-left: 1px solid var(--workbench-border, var(--background-modifier-border));
+	text-align: right;
+}
+
+.workbench-view .workbench-nav-tabs {
+	min-width: 0;
+}
+
+.workbench-view.has-nav-height:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav {
+	min-height: var(--workbench-nav-height);
+}
+
+/* 下划线样式仍贴着导航栏上下沿；页签块则保持紧凑并垂直居中。 */
+.workbench-view.has-nav-height.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tabs {
+	align-items: stretch;
+}
+
+.workbench-view.has-nav-height.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab,
+.workbench-view.has-nav-height.has-nav-underline:not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-add {
+	min-height: calc(var(--workbench-nav-height) - 2px);
+}
+
+.workbench-view.has-nav-height:not(.has-nav-underline):not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tabs {
+	align-items: center;
+}
+
+.workbench-view.has-nav-height:not(.has-nav-underline):not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-tab,
+.workbench-view.has-nav-height:not(.has-nav-underline):not(.workbench-nav-left):not(.workbench-nav-right) .workbench-nav-add {
+	height: clamp(22px, calc(var(--workbench-nav-height) - 18px), 30px);
+	min-height: 0;
+}
+
+/* 排版轴。默认没有 token / class，历史外观不变；选过之后统一控制标题和战术标签。 */
+.workbench-view.has-title-scale .workbench-block-title {
+	font-size: calc(13px * var(--workbench-title-scale, 1));
+}
+
+.workbench-view.has-title-weight .workbench-block-title {
+	font-weight: var(--workbench-title-weight, 700);
+}
+
+.workbench-view.has-label-tracking .workbench-nav-tab,
+.workbench-view.has-label-tracking .workbench-nav-brand,
+.workbench-view.has-label-tracking .workbench-nav-meta,
+.workbench-view.has-label-tracking .workbench-block-title {
+	letter-spacing: var(--workbench-label-tracking, 0);
+}
+
+.workbench-view.has-uppercase-labels .workbench-nav-tab,
+.workbench-view.has-uppercase-labels .workbench-nav-brand,
+.workbench-view.has-uppercase-labels .workbench-nav-meta,
+.workbench-view.has-uppercase-labels .workbench-block-title {
+	text-transform: uppercase;
+}
+
+/* 卡片工业纹理。放在卡片基础规则之后，用户选纹理时覆盖默认底色。 */
+.workbench-view.has-card-texture .workbench-block {
+	background-image: var(--workbench-card-texture-image);
+	background-size: var(--workbench-card-texture-size);
+	background-repeat: repeat;
+}
+
+/* 标题栏独立纹理：多一层 .workbench-block 提高特异性，覆盖战术行动自带的卡头斜纹。 */
+.workbench-view.has-block-title-texture .workbench-block .workbench-block-header {
+	background-image: var(--workbench-block-title-texture-image);
+	background-size: var(--workbench-block-title-texture-size);
+	background-repeat: repeat;
+}
+
+/* 右上切角：比圆角更接近军工面板；外阴影会被裁切，因此单独补一条斜边。 */
+.workbench-view.has-card-cut .workbench-block {
+	--workbench-cut: 14px;
+	--workbench-cut-border: var(--workbench-border-width, 1px);
+	border-radius: 0;
+	clip-path: polygon(0 0, calc(100% - var(--workbench-cut)) 0, 100% var(--workbench-cut), 100% 100%, 0 100%);
+}
+
+/* clip-path 不会沿着斜边绘制 border，单独补一条与卡片描边同宽、同色的斜线。 */
+.workbench-view.has-card-cut .workbench-block::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	pointer-events: none;
+	background:
+		linear-gradient(
+			45deg,
+			transparent calc(50% - var(--workbench-cut-border)),
+			var(--workbench-border, var(--background-modifier-border)) calc(50% - var(--workbench-cut-border)),
+			var(--workbench-border, var(--background-modifier-border)) 50%,
+			transparent 50%
+		) right top / var(--workbench-cut) var(--workbench-cut) no-repeat;
+}
+
+/* 页面背景压暗层：只作用于有背景图/视频的页面，给导航和卡片让出可读性。 */
+.workbench-view.has-page-overlay .workbench-page-media::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	pointer-events: none;
+	background: var(--workbench-page-overlay);
+}
+
+@media (max-width: 700px) {
+	.workbench-view .workbench-nav-meta {
+		display: none;
+	}
+}
+
+@media (max-width: 520px) {
+	.workbench-view.has-node-label .workbench-block-header {
+		padding-right: 12px;
+	}
+
+	.workbench-view.has-node-label .workbench-block-header::after {
+		display: none;
+	}
+}
